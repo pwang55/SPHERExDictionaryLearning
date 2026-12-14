@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "SpherexDictionaryLearning"
+version = "0.1.0"
+description = "Dictionary learning with Sparse Coding for SPHEREx Galaxy Redshift Estimation"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
