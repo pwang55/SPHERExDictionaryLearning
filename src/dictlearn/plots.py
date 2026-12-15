@@ -191,7 +191,7 @@ def hexbin_binplots(
     } | (text_kws.get('bbox') or {})
 
     rc_kws = {
-        'figure.figsize': (12, 6),
+        'figure.figsize': (10, 5),
         'axes.labelsize': 12,
         'axes.grid': True,
         'grid.alpha': 0.4,
@@ -236,6 +236,7 @@ def hexbin_binplots(
         hb_list = [None] * 6
 
         for i in range(len(sigma_ranges)):
+            low, high = sigma_ranges[i]
             zmaxi = zmax[i]
             row = i // 3
             col = i % 3
@@ -269,6 +270,7 @@ def hexbin_binplots(
                 axi.text(s=text, transform=axi.transAxes, **text_kws,)
 
             axi.plot([0, zmaxi], [0, zmaxi], **plot_kws)
+            axi.set_title(fr"{low}$<\sigma_{{z/(1+z)}}<${high}")
         if normalize_all and hb_list[-1] is not None:
             vmax_all = hb_list[-1].get_clim()[1]
 
@@ -660,4 +662,9 @@ def qq_binplots(
         if savefig:
             plt.savefig(output_dir / filename, **savefig_kws)
 
-            
+def larslasso_fit_path(
+        
+):
+    '''
+    Plot LARS-lasso fit coefficient path, correlation path and estimator path
+    '''

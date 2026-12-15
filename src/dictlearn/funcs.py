@@ -4,23 +4,9 @@ from math import erfc
 
 
 
-
 c = 3e18
 msqrt1_2 = 1/np.sqrt(2)
 
-def arrow_to_2d(column):
-    arr = column.combine_chunks()
-    return arr.flatten().to_numpy().reshape(len(arr), -1)
-
-# function to convert f_nu to f_lambda 
-def fnu2flambda(wl, flux):
-    flux = flux * c/wl**2
-    return flux
-
-# function to convert f_lambda to f_nu
-def flambda2fnu(wl, flux):
-    flux = flux * wl**2/c
-    return flux
 
 def multivariate_gaussian_int(cov):
     '''
