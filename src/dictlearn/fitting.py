@@ -151,57 +151,50 @@ def larslasso_zgrid(
         - 'logpdf' (np.ndarray) : log(zPDF)
     '''
 
-    if zgrid is None:
-        zgrid = utils.generate_zgrid(zmin=zmin, zmax=zmax, dz=dz, scale_1plusz=scale_1plusz)
-    else:
-        zgrid_limit = (zgrid<=zmax) & (zgrid>=zmin)
-        zgrid = zgrid[zgrid_limit]
+    zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    if specdictionary is not None:
-        lamb_rest = specdictionary.lamb_rest
-        D_rest = specdictionary.D_rest
-        if (D_allz is None and specdictionary.D_allz is None) or (specdictionary._D_allz_convolved != conv):
-            D_allz = specdictionary.make_D_allz(lamb_obs, zgrid, filters=filters, conv=conv)
-        D_allz = specdictionary.D_allz
-        D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
-    elif lamb_rest is None:
-        raise ValueError("lamb_rest is required if not using SpecDictionary instance as input!")
-
-    processed_dicts = specdict.process_Dicts(
-        spec_obs,
-        err_obs,
+    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+        specdictionary=specdictionary,
+        lamb_rest=lamb_rest,
         D_rest=D_rest,
+        D_allz=D_allz,
         D_obs=D_obs,
         alpha_dict=alpha_dict,
-        use_D_obs=use_D_obs
+        use_D_obs=use_D_obs,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
     )
 
-    idx_D = processed_dicts['idx_D']
-    Ndict_now = processed_dicts['Ndict_now']
-    Ndict_max = processed_dicts['Ndict_max']
-    Ndict_obs_now = processed_dicts['Ndict_obs_now']
-    Ndict_obs_max = processed_dicts['Ndict_obs_max']
-    D_rest = processed_dicts['D_rest']
-    D_obs = processed_dicts['D_obs']
-
-    # the case when only D_obs is provided (fitting z=0 D_obs only)
+    # Observed-frame-only fitting
     if D_rest is None and D_allz is None and D_obs is not None:
         ztrue = 0.0
         zgrid = np.array([0.0])
         error = False
 
-    # if specdictionary.D_allz doesn't exist, or if input doesn't have D_allz, create it from processed D_rest
-    if D_allz is None and D_rest is not None:
-        D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-    # if specdictionary.D_allz is bank or input is bank, pick out the one to use with idx_D
-    elif isinstance(D_allz, list) and idx_D is not None:
-        D_allz = D_allz[idx_D]
+    processed = _prepare_object_dicts(
+        spec_obs,
+        err_obs,
+        D_rest=D_rest,
+        D_allz=D_allz,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        lamb_rest=lamb_rest,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
+    )
 
-    if D_obs is not None and D_allz is not None:
-        D_allz = np.concatenate((np.broadcast_to(D_obs, (D_allz.shape[0], *D_obs.shape)), D_allz), axis=1)
-    elif D_obs is not None:
-        D_allz = np.array([D_obs])  # add a dimension
+    idx_D = processed['idx_D']
+    Ndict_now = processed['Ndict_now']
+    Ndict_max = processed['Ndict_max']
+    Ndict_obs_now = processed['Ndict_obs_now']
+    Ndict_obs_max = processed['Ndict_obs_max']
+    D_rest = processed['D_rest']
+    D_obs = processed['D_obs']
+    D_allz = processed['D_allz']
 
     coefs_zgrid = np.zeros((zgrid.shape[0], D_allz.shape[1]))
     bs_zgrid = np.zeros_like(zgrid)
@@ -438,49 +431,48 @@ def marginalize_zgrid(
             - 'alpha_path' (np.ndarray) : LARS-lasso alpha (activation dot product) path at zoutput
         '''
 
-    if zgrid is None:
-        zgrid = utils.generate_zgrid(zmin=zmin, zmax=zmax, dz=dz, scale_1plusz=scale_1plusz)
-    else:
-        zgrid_limit = (zgrid<=zmax) & (zgrid>=zmin)
-        zgrid = zgrid[zgrid_limit]
+    zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    if specdictionary is not None:
-        lamb_rest = specdictionary.lamb_rest
-        D_rest = specdictionary.D_rest
-        if (D_allz is None and specdictionary.D_allz is None) or (specdictionary._D_allz_convolved != conv):
-            D_allz = specdictionary.make_D_allz(lamb_obs, zgrid, filters=filters, conv=conv)
-        D_allz = specdictionary.D_allz
-        D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
-    elif lamb_rest is None:
-        raise ValueError("lamb_rest is required if not using SpecDictionary instance as input!")
+    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+        specdictionary=specdictionary,
+        lamb_rest=lamb_rest,
+        D_rest=D_rest,
+        D_allz=D_allz,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        use_D_obs=use_D_obs,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
+    )
 
-    processed_dicts = specdict.process_Dicts(
+    # Observed-frame-only fitting
+    if D_rest is None and D_allz is None:
+        raise ValueError("D_rest and D_allz can't both be None!")
+
+    processed = _prepare_object_dicts(
         spec_obs,
         err_obs,
         D_rest=D_rest,
+        D_allz=D_allz,
         D_obs=D_obs,
         alpha_dict=alpha_dict,
-        use_D_obs=use_D_obs
+        lamb_rest=lamb_rest,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
     )
 
-    idx_D = processed_dicts['idx_D']
-    Ndict_now = processed_dicts['Ndict_now']
-    Ndict_max = processed_dicts['Ndict_max']
-    Ndict_obs_now = processed_dicts['Ndict_obs_now']
-    Ndict_obs_max = processed_dicts['Ndict_obs_max']
-    D_rest = processed_dicts['D_rest']
-    D_obs = processed_dicts['D_obs']
-
-    # if specdictionary.D_allz doesn't exist, or if input doesn't have D_allz, create it from processed D_rest
-    if D_allz is None and D_rest is not None:
-        D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-    # if specdictionary.D_allz is bank or input is bank, pick out the one to use with idx_D
-    elif isinstance(D_allz, list) and idx_D is not None:
-        D_allz = D_allz[idx_D]
-
-    if D_obs is not None:
-        D_allz = np.concatenate((np.broadcast_to(D_obs, (D_allz.shape[0], *D_obs.shape)), D_allz), axis=1)
+    idx_D = processed['idx_D']
+    Ndict_now = processed['Ndict_now']
+    Ndict_max = processed['Ndict_max']
+    Ndict_obs_now = processed['Ndict_obs_now']
+    Ndict_obs_max = processed['Ndict_obs_max']
+    D_rest = processed['D_rest']
+    D_obs = processed['D_obs']
+    D_allz = processed['D_allz']
 
     # calculate the actual alpha value used in evaluation
     y = spec_obs/err_obs
@@ -584,269 +576,6 @@ def marginalize_zgrid(
     return outputs_dict
 
 
-def fit_cat_worker(
-        cat=None,
-        lamb_obs=None,
-        ztrue=None,
-        spec_obs=None,
-        err_obs=None,
-        specdictionary=None,
-        lamb_rest=None,
-        D_rest=None,
-        D_allz=None,
-        D_obs=None,
-        use_D_obs=True,
-        alpha_dict=None,
-        alpha=0.0,
-        alpha_sig=0.0,
-        fit_zgrid_kws=None,
-        marginalize_zgrid_kws=None,
-        zgrid=None,
-        filters=None,
-        conv=False,
-        dz=0.002,
-        zmin=0.0,
-        zmax=3.0,
-        scale_1plusz=True,
-        marginalization=True,
-        marginalization_min_alpha=0.0,
-        marginalization_max_alpha=np.inf,
-        return_logpdf=False,
-        pz=None,
-        verbose=True,
-):
-    '''
-    Worker function to fit a full catalog with specdictionary, either with LARS-lasso or using marginalization, returns all fitted redshift information.
-    This function can be utilized by multiprocessing (Process or Pool)
-
-    Parameters
-    ----------
-    cat : Catalog instance
-        Input galaxy catalog to be fitted with specdictionary
-    lamb_obs : np.ndarray of shape (n_filts)
-        Observed wavelength grid in micron; these are used if cat is not provided
-    spec_obs : np.ndarray of shape (n_gals, n_filts)
-        Observed fluxes, use if cat is not provided
-    err_obs : np.ndarray of shape (n_gals, n_filts)
-        Observed flux uncertainties, use if cat is not provided
-    ztrue : np.ndarray of shape (n_gals, )
-        True redshift of catalog, only used to calculate PIT (probability integral transform) for diagnosis purpose
-    specdictionary : Galaxy spectra dictionary instance
-        Spec dictionary or bank to fit galaxy with, from SpecDictionary Class. 
-        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_dict
-    lamb_rest : np.ndarray of shape (n_wavelengths, )
-        Templates rest-frame wavelength grid in micron; only used if SpecDictionary instance is not provided
-    D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
-        Input rest-frame specdictionary or specdictionary bank
-    D_allz : np.ndarray of shape (n_z, n_dicts, n_filts) or list of array
-        D_rest shifted to all redshift on zgrid. If not available, it will be built from D_rest and zgrid
-    D_obs : np.ndarray of shape (n_dicts, n_filts)
-        Input starting observed-frame specdictionary or specdictionary bank
-    use_D_obs : bool default=True
-        Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
-    alpha : float, default=0.0
-        The regularization parameter used in LARS-lasso
-    alpha_sig : float, default=0.0
-        The regularization parameter for LARS-lasso in correlation uncertainty unit, alpha_sig=1.0 means 1-sigma above 0 for template activation.
-    fit_zgrid_kws : dict, default={'positive': True, 'error': True}
-        Additional fit_zgrid() related keywords not listed here
-    marginalize_zgrid_kws : dict, default={'zoutput': 'zpeak'}
-        Additional marginalize_zgrid() related keywords not listed here
-    zgrid : np.ndarray of shape (n_z, )
-        Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
-    filters : np.ndarray or list
-        filter array or tuple from read_filters(). 
-        If filters is tuple that has return_unique_inverse=True, fast_convolve_filter will be use which is significantly faster
-    conv : bool, default=False
-        Even if filters are provided, whether to convolve templates with filters at each redshift
-        Noted if D_allz is provided, this will get ignored unless it is from specdictionary instance in which 
-        the status of D_allz being convolved or not is tracked. In such case D_allz that are not convolved will be re-created.
-    dz : float, default=0.002
-        If zgrid is not provided, the redshift step to initialize a zgrid
-    zmin : float, default=0.0
-        The starting value for zgrid. Noted if zgrid is provided, this will be use to cap zgrid if min(zgrid)<zmin
-    zmax : float, default=3.0
-        The ending value for zgrid. Noted if zgrid is provided, this will be used to cap zgrid if max(zgrid)>zmax
-    scale_1plusz : bool, default=True
-        If zgrid is not provided, whether the zgrid increment is increasing with (1+z)
-    marginalization : bool, default=True
-        Whether to use marginalize_zgrid() on sources
-    marginalization_min_alpha : float, default=0.0
-        If marginalization=True, alpha_gal < marginalization_min_alpha sources will not be marginalized.
-        This correspond to high SNR galaxis that might take a long time to marginalize
-    marginalization_max_alpha : float, default=np.inf
-        If marginalization=True, alpha_gal > marginalization_max_alpha sources will not be marginalized.
-        This correspond to low SNR galaxies that might have inaccurate marginalized PDF due to the lack of proper coefficient priors
-    return_logpdf : bool, default=False
-        Whether to return logpdf of all sources. This can be very memory intensive!
-    pz : np.ndarray of shape (n_z, ), default=None
-        Optional redshift prior function that will be multiplied directly to zPDF
-    verbose : bool, default=True
-        Whether to print out progress
-
-    Returns
-    -------
-    results : dict
-        Result dict containing all redshift results, including
-        - 'zpeak' (np.ndarray) : all zpeaks (interpolated around zpeak on grid)
-        - 'zbest' (np.ndarray) : all mean redshifts of zPDFs
-        - 'zmed' (np.ndarray) : all median redshifts of zPDFs
-        - 'zlower' (np.ndarray) : all lower 68.3% redshifts
-        - 'zupper' (np.ndarray) : all upper 68.3% redshifts
-        - 'zstd' (np.ndarray) : all standard deviation of zPDFs, defined as square root of the second raw moment minus the square of the first raw moment (mean)
-        - 'coefs' (np.ndarray) : all zpeak LARS-lasso coefficients, padded to the same length: np.array([coef_obs, 0, 0, ..., coef_rest, 0, 0, ...])
-        - 'bs' (np.ndarray) : all LARS-lasso offsets at zpeaks
-        - 'ztrue_pit' (np.ndarray) : all PIT of ztrue (integral of zPDFs from 0 to ztrue)
-        - 'logpdf' (np.ndarray) : if return_logpdf=True, the log(zPDF) of all sources
-    '''
-
-    if zgrid is None:
-        zgrid = utils.generate_zgrid(zmin=zmin, zmax=zmax, dz=dz, scale_1plusz=scale_1plusz)
-    else:
-        zgrid_limit = (zgrid<=zmax) & (zgrid>=zmin)
-        zgrid = zgrid[zgrid_limit]
-
-    if cat is not None:
-        lamb_obs = cat.lamb_obs
-        spec_obs = cat.spec_obs
-        err_obs = cat.err_obs
-        try:
-            ztrue = cat.ztrue
-        except:
-            ztrue = None
-    elif lamb_obs is None:
-        raise ValueError('lamb_obs is required!')
-
-    # if ztrue is None, change ztrue to an array of None so that I can do ztrue[i] later
-    if ztrue is None:
-        ztrue = np.full(shape=len(spec_obs), fill_value=None)
-
-    fit_zgrid_kws = fit_zgrid_kws or {}
-    fit_zgrid_kws.setdefault('positive', True)
-    fit_zgrid_kws.setdefault('error', True)
-
-    marginalize_zgrid_kws = marginalize_zgrid_kws or {}
-    marginalize_zgrid_kws.setdefault('zoutput', 'zpeak')
-
-    # use_dict_bank = False
-    if specdictionary is not None:
-        lamb_rest = specdictionary.lamb_rest
-        D_rest = specdictionary.D_rest
-        if (D_allz is None and specdictionary.D_allz is None) or (specdictionary._D_allz_convolved != conv):
-            D_allz = specdictionary.make_D_allz(lamb_obs, zgrid, filters=filters, conv=conv)
-        D_allz = specdictionary.D_allz
-        D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
-        # use_dict_bank = specdictionary._use_bank
-    elif lamb_rest is None:
-        raise ValueError("lamb_rest is required if not using SpecDictionary instance as input!")
-
-    if D_allz is None and D_rest is not None:
-        if isinstance(D_rest, np.ndarray):
-            D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-        elif isinstance(D_rest, list):
-            D_allz = []
-            for bi in range(len(D_rest)):
-                D_allz_bi = utils.apply_redshift_all(D_rest[bi], zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-                D_allz.append(D_allz_bi)
-
-    # get max Ndict and Ndict_obs for overall array for coefficients
-    _, Ndict_max, _, Ndict_obs_max = specdict.get_Ndicts(D_rest=D_rest, D_obs=D_obs)
-
-    Ngal = len(spec_obs)
-    zpeak_fitted = np.zeros(Ngal)
-    zbest_fitted = np.zeros(Ngal)
-    zmed_fitted = np.zeros(Ngal)
-    zlower_fitted = np.zeros(Ngal)
-    zupper_fitted = np.zeros(Ngal)
-    zstd_fitted = np.zeros(Ngal)
-    coefs_fitted = np.zeros((Ngal, Ndict_max+Ndict_obs_max))
-    bs_fitted = np.zeros(Ngal)
-    ztrue_pit_fitted = np.zeros(Ngal)
-    if return_logpdf:
-        logpdf_fitted = np.zeros((Ngal, len(zgrid)))
-    else:
-        logpdf_fitted = None
-
-    for i in range(Ngal):
-        if verbose:
-            print(f"\rSegment Redshift Estimation:\t\t{i+1}/{Ngal} sources", end="")
-        spec_obs_i = np.ascontiguousarray(spec_obs[i])
-        err_obs_i = np.ascontiguousarray(err_obs[i])
-        alpha_i = 1/np.linalg.norm(spec_obs_i/err_obs_i)
-
-        if marginalization and (alpha_i >= marginalization_min_alpha) and (alpha_i < marginalization_max_alpha):
-            fit_out = marginalize_zgrid(
-                lamb_obs=lamb_obs,
-                spec_obs=spec_obs_i,
-                err_obs=err_obs_i,
-                lamb_rest=lamb_rest,
-                D_rest=D_rest,
-                D_allz=D_allz,
-                D_obs=D_obs,
-                use_D_obs=use_D_obs,
-                alpha_dict=alpha_dict,
-                alpha=alpha,
-                alpha_sig=alpha_sig,
-                ztrue=ztrue[i],
-                zgrid=zgrid,
-                filters=filters,
-                conv=conv,
-                pz=pz,
-                **marginalize_zgrid_kws
-            )
-        else:   # if not using marginalization for this object i
-            fit_out = larslasso_zgrid(
-                lamb_obs=lamb_obs,
-                spec_obs=spec_obs_i,
-                err_obs=err_obs_i,
-                lamb_rest=lamb_rest,
-                D_rest=D_rest,
-                D_allz=D_allz,
-                D_obs=D_obs,
-                use_D_obs=use_D_obs,
-                alpha_dict=alpha_dict,
-                alpha=alpha,
-                alpha_sig=alpha_sig,
-                ztrue=ztrue[i],
-                zgrid=zgrid,
-                filters=filters,
-                conv=conv,
-                pz=pz,
-                **fit_zgrid_kws
-            )
-
-        zpeak_fitted[i] = fit_out['zpeak']
-        zbest_fitted[i] = fit_out['zbest']
-        zmed_fitted[i] = fit_out['zmed']
-        zlower_fitted[i] = fit_out['zlower']
-        zupper_fitted[i] = fit_out['zupper']
-        zstd_fitted[i] = fit_out['zstd']
-        coefs_fitted[i] = fit_out['coef']
-        bs_fitted[i] = fit_out['b']
-        ztrue_pit_fitted[i] = fit_out['ztrue_pit']
-        if return_logpdf:
-            logpdf_fitted[i] = fit_out['logpdf']
-
-    results = {
-        'ztrue': ztrue,
-        'zpeak': zpeak_fitted,
-        'zbest': zbest_fitted,
-        'zmed': zmed_fitted,
-        'zlower': zlower_fitted,
-        'zupper': zupper_fitted,
-        'zstd': zstd_fitted,
-        'coefs': coefs_fitted,
-        'bs': bs_fitted,
-        'ztrue_pit': ztrue_pit_fitted,
-        'logpdf': logpdf_fitted,
-    }
-    return results
-
-
 def fit_z(
         z, 
         lamb_obs,
@@ -945,14 +674,14 @@ def fit_z(
         - 'alpha_path' (np.ndarray) : LARS-lasso alpha (activation dot product) path
     '''
 
-    if specdictionary is not None:
-        lamb_rest = specdictionary.lamb_rest
-        D_rest = specdictionary.D_rest
-        D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
-
-    elif lamb_rest is None:
-        raise ValueError("lamb_rest is required if not using SpecDictionary instance as input!")
+    lamb_rest, D_rest, _, D_obs, alpha_dict = _prepare_dicts(
+        specdictionary=specdictionary,
+        lamb_rest=lamb_rest,
+        D_rest=D_rest,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        use_D_obs=use_D_obs,
+    )
 
     processed_dicts = specdict.process_Dicts(
         spec_obs,
@@ -1193,15 +922,12 @@ def fit_model_larslasso(
     return coef, b, model, cost, coef_path, alpha_path
 
 
-
-
-def fit_cat_Process(
-        cat,
+def fit_cat_worker(
+        cat=None,
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
         ztrue=None,
-        nthread=4,
         specdictionary=None,
         lamb_rest=None,
         D_rest=None,
@@ -1226,6 +952,230 @@ def fit_cat_Process(
         return_logpdf=False,
         pz=None,
         verbose=True,
+):
+    '''
+    Worker function to fit a full catalog with specdictionary, either with LARS-lasso or using marginalization, returns all fitted redshift information.
+    This function can be utilized by multiprocessing (Process or Pool)
+
+    Parameters
+    ----------
+    cat : Catalog instance
+        Input galaxy catalog to be fitted with specdictionary
+    lamb_obs : np.ndarray of shape (n_filts)
+        Observed wavelength grid in micron; these are used if cat is not provided
+    spec_obs : np.ndarray of shape (n_gals, n_filts)
+        Observed fluxes, use if cat is not provided
+    err_obs : np.ndarray of shape (n_gals, n_filts)
+        Observed flux uncertainties, use if cat is not provided
+    ztrue : np.ndarray of shape (n_gals, )
+        True redshift of catalog, only used to calculate PIT (probability integral transform) for diagnosis purpose
+    specdictionary : Galaxy spectra dictionary instance
+        Spec dictionary or bank to fit galaxy with, from SpecDictionary Class. 
+        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_dict
+    lamb_rest : np.ndarray of shape (n_wavelengths, )
+        Templates rest-frame wavelength grid in micron; only used if SpecDictionary instance is not provided
+    D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
+        Input rest-frame specdictionary or specdictionary bank
+    D_allz : np.ndarray of shape (n_z, n_dicts, n_filts) or list of array
+        D_rest shifted to all redshift on zgrid. If not available, it will be built from D_rest and zgrid
+    D_obs : np.ndarray of shape (n_dicts, n_filts)
+        Input starting observed-frame specdictionary or specdictionary bank
+    use_D_obs : bool default=True
+        Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
+    alpha_dict : np.ndarray of shape (nbank, )
+        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
+        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+    alpha : float, default=0.0
+        The regularization parameter used in LARS-lasso
+    alpha_sig : float, default=0.0
+        The regularization parameter for LARS-lasso in correlation uncertainty unit, alpha_sig=1.0 means 1-sigma above 0 for template activation.
+    fit_zgrid_kws : dict, default={'positive': True, 'error': True}
+        Additional fit_zgrid() related keywords not listed here
+    marginalize_zgrid_kws : dict, default={'zoutput': 'zpeak'}
+        Additional marginalize_zgrid() related keywords not listed here
+    zgrid : np.ndarray of shape (n_z, )
+        Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
+    filters : np.ndarray or list
+        filter array or tuple from read_filters(). 
+        If filters is tuple that has return_unique_inverse=True, fast_convolve_filter will be use which is significantly faster
+    conv : bool, default=False
+        Even if filters are provided, whether to convolve templates with filters at each redshift
+        Noted if D_allz is provided, this will get ignored unless it is from specdictionary instance in which 
+        the status of D_allz being convolved or not is tracked. In such case D_allz that are not convolved will be re-created.
+    dz : float, default=0.002
+        If zgrid is not provided, the redshift step to initialize a zgrid
+    zmin : float, default=0.0
+        The starting value for zgrid. Noted if zgrid is provided, this will be use to cap zgrid if min(zgrid)<zmin
+    zmax : float, default=3.0
+        The ending value for zgrid. Noted if zgrid is provided, this will be used to cap zgrid if max(zgrid)>zmax
+    scale_1plusz : bool, default=True
+        If zgrid is not provided, whether the zgrid increment is increasing with (1+z)
+    marginalization : bool, default=True
+        Whether to use marginalize_zgrid() on sources
+    marginalization_min_alpha : float, default=0.0
+        If marginalization=True, alpha_gal < marginalization_min_alpha sources will not be marginalized.
+        This correspond to high SNR galaxis that might take a long time to marginalize
+    marginalization_max_alpha : float, default=np.inf
+        If marginalization=True, alpha_gal > marginalization_max_alpha sources will not be marginalized.
+        This correspond to low SNR galaxies that might have inaccurate marginalized PDF due to the lack of proper coefficient priors
+    return_logpdf : bool, default=False
+        Whether to return logpdf of all sources. This can be very memory intensive!
+    pz : np.ndarray of shape (n_z, ), default=None
+        Optional redshift prior function that will be multiplied directly to zPDF
+    verbose : bool, default=True
+        Whether to print out progress
+
+    Returns
+    -------
+    results : dict
+        Result dict containing all redshift results, including
+        - 'zpeak' (np.ndarray) : all zpeaks (interpolated around zpeak on grid)
+        - 'zbest' (np.ndarray) : all mean redshifts of zPDFs
+        - 'zmed' (np.ndarray) : all median redshifts of zPDFs
+        - 'zlower' (np.ndarray) : all lower 68.3% redshifts
+        - 'zupper' (np.ndarray) : all upper 68.3% redshifts
+        - 'zstd' (np.ndarray) : all standard deviation of zPDFs, defined as square root of the second raw moment minus the square of the first raw moment (mean)
+        - 'coefs' (np.ndarray) : all zpeak LARS-lasso coefficients, padded to the same length: np.array([coef_obs, 0, 0, ..., coef_rest, 0, 0, ...])
+        - 'bs' (np.ndarray) : all LARS-lasso offsets at zpeaks
+        - 'ztrue_pit' (np.ndarray) : all PIT of ztrue (integral of zPDFs from 0 to ztrue)
+        - 'logpdf' (np.ndarray) : if return_logpdf=True, the log(zPDF) of all sources
+    '''
+
+    zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
+
+    lamb_obs, spec_obs, err_obs, ztrue = _prepare_catalog(
+        cat=cat,
+        lamb_obs=lamb_obs,
+        spec_obs=spec_obs,
+        err_obs=err_obs,
+        ztrue=ztrue,
+    )
+
+    fit_zgrid_kws = dict(fit_zgrid_kws or {})
+    fit_zgrid_kws.setdefault('positive', True)
+    fit_zgrid_kws.setdefault('error', True)
+
+    marginalize_zgrid_kws = dict(marginalize_zgrid_kws or {})
+    marginalize_zgrid_kws.setdefault('zoutput', 'zpeak')
+
+    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+        specdictionary=specdictionary,
+        lamb_rest=lamb_rest,
+        D_rest=D_rest,
+        D_allz=D_allz,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        use_D_obs=use_D_obs,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
+        precompute=True,
+    )
+
+    # get max Ndict and Ndict_obs for overall array for coefficients
+    _, Ndict_max, _, Ndict_obs_max = specdict.get_Ndicts(D_rest=D_rest, D_obs=D_obs)
+
+    Ngal = len(spec_obs)
+    zpeak_fitted = np.zeros(Ngal)
+    zbest_fitted = np.zeros(Ngal)
+    zmed_fitted = np.zeros(Ngal)
+    zlower_fitted = np.zeros(Ngal)
+    zupper_fitted = np.zeros(Ngal)
+    zstd_fitted = np.zeros(Ngal)
+    coefs_fitted = np.zeros((Ngal, Ndict_max+Ndict_obs_max))
+    bs_fitted = np.zeros(Ngal)
+    ztrue_pit_fitted = np.zeros(Ngal)
+    if return_logpdf:
+        logpdf_fitted = np.zeros((Ngal, len(zgrid)))
+    else:
+        logpdf_fitted = None
+
+    for i in range(Ngal):
+        if verbose:
+            print(f"\rSegment Redshift Estimation:\t\t{i+1}/{Ngal} sources", end="")
+        spec_obs_i = np.ascontiguousarray(spec_obs[i])
+        err_obs_i = np.ascontiguousarray(err_obs[i])
+        alpha_i = 1/np.linalg.norm(spec_obs_i/err_obs_i)
+
+        if marginalization and (alpha_i >= marginalization_min_alpha) and (alpha_i < marginalization_max_alpha):
+            fit_func = marginalize_zgrid
+            fit_kws = marginalize_zgrid_kws
+        else:
+            fit_func = larslasso_zgrid
+            fit_kws = fit_zgrid_kws
+
+        fit_out = fit_func(
+            lamb_obs=lamb_obs,
+            spec_obs=spec_obs_i,
+            err_obs=err_obs_i,
+            lamb_rest=lamb_rest,
+            D_rest=D_rest,
+            D_allz=D_allz,
+            D_obs=D_obs,
+            use_D_obs=use_D_obs,
+            alpha_dict=alpha_dict,
+            alpha=alpha,
+            alpha_sig=alpha_sig,
+            ztrue=ztrue[i],
+            zgrid=zgrid,
+            filters=filters,
+            conv=conv,
+            pz=pz,
+            **fit_kws,
+        )
+
+        zpeak_fitted[i] = fit_out['zpeak']
+        zbest_fitted[i] = fit_out['zbest']
+        zmed_fitted[i] = fit_out['zmed']
+        zlower_fitted[i] = fit_out['zlower']
+        zupper_fitted[i] = fit_out['zupper']
+        zstd_fitted[i] = fit_out['zstd']
+        coefs_fitted[i] = fit_out['coef']
+        bs_fitted[i] = fit_out['b']
+        ztrue_pit_fitted[i] = fit_out['ztrue_pit']
+        if return_logpdf:
+            logpdf_fitted[i] = fit_out['logpdf']
+
+    results = {
+        'ztrue': ztrue,
+        'zpeak': zpeak_fitted,
+        'zbest': zbest_fitted,
+        'zmed': zmed_fitted,
+        'zlower': zlower_fitted,
+        'zupper': zupper_fitted,
+        'zstd': zstd_fitted,
+        'coefs': coefs_fitted,
+        'bs': bs_fitted,
+        'ztrue_pit': ztrue_pit_fitted,
+        'logpdf': logpdf_fitted,
+    }
+    return results
+
+
+def fit_cat_Process(
+        cat=None,
+        lamb_obs=None,
+        spec_obs=None,
+        err_obs=None,
+        ztrue=None,
+        nthread=4,
+        specdictionary=None,
+        lamb_rest=None,
+        D_rest=None,
+        D_allz=None,
+        D_obs=None,
+        use_D_obs=True,
+        alpha_dict=None,
+        zgrid=None,
+        filters=None,
+        conv=False,
+        dz=0.002,
+        zmin=0.0,
+        zmax=3.0,
+        scale_1plusz=True,
+        verbose=True,
+        **kwargs,
 ):
     '''
     Use fit_cat_worker() and python multiprocessing.Process, split input catalog to nthreads and fit redshifts.
@@ -1317,148 +1267,98 @@ def fit_cat_Process(
         - 'logpdf' (np.ndarray) : if return_logpdf=True, the log(zPDF) of all sources
     '''
 
-    if zgrid is None:
-        zgrid = utils.generate_zgrid(zmin=zmin, zmax=zmax, dz=dz, scale_1plusz=scale_1plusz)
-    else:
-        zgrid_limit = (zgrid<=zmax) & (zgrid>=zmin)
-        zgrid = zgrid[zgrid_limit]
+    zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    if cat is not None:
-        lamb_obs = cat.lamb_obs
-        spec_obs = cat.spec_obs
-        err_obs = cat.err_obs
-        try:
-            ztrue = cat.ztrue
-        except:
-            ztrue = None
-    elif lamb_obs is None:
-        raise ValueError('lamb_obs is required!')
+    lamb_obs, spec_obs, err_obs, ztrue = _prepare_catalog(
+        cat=cat,
+        lamb_obs=lamb_obs,
+        spec_obs=spec_obs,
+        err_obs=err_obs,
+        ztrue=ztrue,
+    )
 
     Ngal = len(spec_obs)
-    # if ztrue is None, change ztrue to an array of None so that I can do ztrue[i] later
-    if ztrue is None:
-        ztrue = np.full(shape=len(spec_obs), fill_value=None)
 
-    fit_zgrid_kws = fit_zgrid_kws or {}
-    fit_zgrid_kws.setdefault('positive', True)
-    fit_zgrid_kws.setdefault('error', True)
-
-    marginalize_zgrid_kws = marginalize_zgrid_kws or {}
-    marginalize_zgrid_kws.setdefault('zoutput', 'zpeak')
-
-    # use_dict_bank = False
-    if specdictionary is not None:
-        lamb_rest = specdictionary.lamb_rest
-        D_rest = specdictionary.D_rest
-        if (D_allz is None and specdictionary.D_allz is None) or (specdictionary._D_allz_convolved != conv):
-            D_allz = specdictionary.make_D_allz(lamb_obs, zgrid, filters=filters, conv=conv)
-        D_allz = specdictionary.D_allz
-        D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
-        # use_dict_bank = specdictionary._use_bank
-    elif lamb_rest is None:
-        raise ValueError("lamb_rest is required if not using SpecDictionary instance as input!")
-
-    if D_allz is None and D_rest is not None:
-        if isinstance(D_rest, np.ndarray):
-            D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-        elif isinstance(D_rest, list):
-            D_allz = []
-            for bi in range(len(D_rest)):
-                D_allz_bi = utils.apply_redshift_all(D_rest[bi], zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-                D_allz.append(D_allz_bi)
-
-    # get max Ndict and Ndict_obs for overall array for coefficients
-    _, Ndict_max, _, Ndict_obs_max = specdict.get_Ndicts(D_rest=D_rest, D_obs=D_obs)
-
-    Ndict_total_max = Ndict_max + Ndict_obs_max
+    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+        specdictionary=specdictionary,
+        lamb_rest=lamb_rest,
+        D_rest=D_rest,
+        D_allz=D_allz,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        use_D_obs=use_D_obs,
+        lamb_obs=lamb_obs,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
+        precompute=True,
+    )
 
     # sort catalog by ynorm and partition them roughly equally to nthread bins so the subprocess runtime are roughly equal
     ys = spec_obs/err_obs
     ynorms = np.linalg.norm(ys, axis=1)
     idx_sort = np.argsort(ynorms)[::-1]
     group_idx = [idx_sort[i::nthread] for i in range(nthread)]
-    group_spec_obs = [spec_obs[group_idx[i]] for i in range(nthread)]
-    group_err_obs = [err_obs[group_idx[i]] for i in range(nthread)]
-    group_ztrue = [ztrue[group_idx[i]] for i in range(nthread)]
-    group_verbose = [False for i in range(nthread)]
-    if verbose:
-        group_verbose[0] = True
-    
+
+    # Common arguments for all workers
+    worker_kws = dict(
+        lamb_obs=lamb_obs,
+        lamb_rest=lamb_rest,
+        D_rest=D_rest,
+        D_allz=D_allz,
+        D_obs=D_obs,
+        use_D_obs=use_D_obs,
+        alpha_dict=alpha_dict,
+        zgrid=zgrid,
+        filters=filters,
+        conv=conv,
+        dz=dz,
+        zmin=zmin,
+        zmax=zmax,
+        scale_1plusz=scale_1plusz,
+        **kwargs,
+    )
+
     parents_mplist = []
     process_mplist = []
-    for mi in range(nthread):
-        ztrue_mi = group_ztrue[mi]
-        spec_obs_mi = group_spec_obs[mi]
-        err_obs_mi = group_err_obs[mi]
+
+    for mi, idx in enumerate(group_idx):
+
         parent_mi, child_mi = mp.Pipe(duplex=False)
         parents_mplist.append(parent_mi)
 
         p_mi = mp.Process(
             target=utils.pipe_worker,
-            args=(fit_cat_worker, child_mi, ),
-            kwargs={
-                # 'cat': cat,
-                'lamb_obs': lamb_obs,
-                'ztrue': ztrue_mi,
-                'spec_obs': spec_obs_mi,
-                'err_obs': err_obs_mi,
-                # 'specdictionary': specdictionary,
-                'lamb_rest': lamb_rest,
-                'D_rest': D_rest,
-                'D_allz': D_allz,
-                'D_obs': D_obs,
-                'use_D_obs': use_D_obs,
-                'alpha_dict': alpha_dict,
-                'alpha': alpha,
-                'alpha_sig': alpha_sig,
-                'fit_zgrid_kws': fit_zgrid_kws,
-                'marginalize_zgrid_kws': marginalize_zgrid_kws,
-                'zgrid': zgrid,
-                'filters': filters,
-                'conv': conv,
-                'dz': dz,
-                'zmin': zmin,
-                'zmax': zmax,
-                'scale_1plusz': scale_1plusz,
-                'marginalization': marginalization,
-                'marginalization_min_alpha': marginalization_min_alpha,
-                'marginalization_max_alpha': marginalization_max_alpha,
-                'return_logpdf': return_logpdf,
-                'pz': pz,
-                'verbose': group_verbose[mi],
-            }
+            args=(fit_cat_worker, child_mi),
+            kwargs=dict(
+                spec_obs=spec_obs[idx],
+                err_obs=err_obs[idx],
+                ztrue=ztrue[idx],
+                verbose=verbose and mi == 0,
+                **worker_kws,
+            ),
         )
+
         process_mplist.append(p_mi)
         p_mi.start()
+        child_mi.close()
 
-    zpeak_final = np.zeros(Ngal)
-    zbest_final = np.zeros_like(zpeak_final)
-    zmed_final = np.zeros_like(zpeak_final)
-    zlower_final = np.zeros_like(zpeak_final)
-    zupper_final = np.zeros_like(zpeak_final)
-    zstd_final = np.zeros_like(zpeak_final)
-    coefs_final = np.zeros((Ngal, Ndict_total_max))
-    bs_final = np.zeros_like(zpeak_final)
-    ztrue_pit_final = np.zeros_like(zpeak_final)
-    if return_logpdf:
-        logpdf_final = np.zeros((Ngal, len(zgrid)))
-    else:
-        logpdf_final = None
+    outputs_dict = {}
     for mi in range(nthread):
-        # zpeak_mi, zbest_mi, zmed_mi, zlow_mi, zhigh_mi, zstd_mi, coefs_mi, bs_mi, ztrue_pit_mi, logpdf_mi = parents_mplist[mi].recv()
+
         results_mi = parents_mplist[mi].recv()
-        zpeak_final[group_idx[mi]] = results_mi['zpeak']
-        zbest_final[group_idx[mi]] = results_mi['zbest']
-        zmed_final[group_idx[mi]] = results_mi['zmed']
-        zlower_final[group_idx[mi]] = results_mi['zlower']
-        zupper_final[group_idx[mi]] = results_mi['zupper']
-        zstd_final[group_idx[mi]] = results_mi['zstd']
-        coefs_final[group_idx[mi]] = results_mi['coefs']
-        bs_final[group_idx[mi]] = results_mi['bs']
-        ztrue_pit_final[group_idx[mi]] = results_mi['ztrue_pit']
-        if return_logpdf:
-            logpdf_final[group_idx[mi]] = results_mi['logpdf']
+        for key, value in results_mi.items():
+            # Allocate the full output array on the first iteration
+            if mi == 0:
+                if value is None:
+                    outputs_dict[key] = None
+                else:
+                    outputs_dict[key] = np.empty((Ngal, *value.shape[1:]), dtype=value.dtype)
+
+            # Assign results using original catalog indices
+            if value is not None:
+                outputs_dict[key][group_idx[mi]] = value
+
     try:
         for mi in range(nthread):
             process_mplist[mi].join()
@@ -1468,23 +1368,7 @@ def fit_cat_Process(
         for mi in range(nthread):
             process_mplist[mi].join()
 
-    outputs_dict = {
-        'ztrue': ztrue,
-        'zpeak': zpeak_final,
-        'zbest': zbest_final,
-        'zmed': zmed_final,
-        'zlower': zlower_final,
-        'zupper': zupper_final,
-        'zstd': zstd_final,
-        'coefs': coefs_final,
-        'bs': bs_final,
-        'ztrue_pit': ztrue_pit_final,
-        'logpdf': logpdf_final,
-        }
     return outputs_dict
-
-
-
 
 
 def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e=0.01, normalize_prior=False):
@@ -1521,28 +1405,18 @@ def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e
     log_pdf : float
         log Posterior from D_thisz, spec_obs, err_obs and alpha
     '''
-    X = (D_thisz/err_obs).T
-    y = spec_obs/err_obs
-    ynorm = np.linalg.norm(y)
+    X = (D_thisz / err_obs).T
+    y = spec_obs / err_obs
 
-    P = X.T @ X
-    cov = np.linalg.inv(P)
-    mu = cov @ X.T @ y
-    chi2_ols = np.sum((mu @ X.T - y)**2)
-    Xnorms = np.linalg.norm(X, axis=0)
-
-    lmb = ynorm * alpha * Xnorms
-    u = mu - cov @ lmb
-    log_intJ_term1 = -chi2_ols/2
-    log_intJ_term2 = -lmb.T @ mu
-    log_intJ_term3 = 0.5 * lmb.T @ cov @ lmb
-    log_intJ_term4 = np.log(funcs.multivariate_gaussian_int(cov))
-    # log_intJ_term4 = func.multivariate_gaussian_logint(cov)
-    logcdf, _, _, _ = funcs.probit_logcdf(u, cov, tol=tol, e=e, max_steps=max_steps)        
-    log_pdf = log_intJ_term1 + log_intJ_term2 + log_intJ_term3 + log_intJ_term4 + logcdf
-    if normalize_prior:
-        log_pdf = log_pdf + np.sum(np.log(lmb))
-    return log_pdf
+    return logpdf_Xy(
+        X,
+        y,
+        alpha=alpha,
+        tol=tol,
+        max_steps=max_steps,
+        e=e,
+        normalize_prior=normalize_prior,
+    )
 
 
 def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normalize_prior=False):
@@ -1600,4 +1474,153 @@ def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normaliz
     if normalize_prior:
         log_pdf = log_pdf + np.sum(np.log(lmb))
     return log_pdf
+
+
+# ============================================================================
+# internal helper functions
+# ============================================================================
+
+def _prepare_zgrid(
+        zgrid=None,
+        zmin=0.0,
+        zmax=3.0,
+        dz=0.002,
+        scale_1plusz=True,
+):
+    if zgrid is None:
+        zgrid = utils.generate_zgrid(
+            zmin=zmin,
+            zmax=zmax,
+            dz=dz,
+            scale_1plusz=scale_1plusz,
+        )
+    else:
+        zgrid = zgrid[(zgrid <= zmax) & (zgrid >= zmin)]
+    return zgrid
+
+
+def _prepare_dicts(
+        specdictionary=None,
+        lamb_rest=None,
+        D_rest=None,
+        D_allz=None,
+        D_obs=None,
+        alpha_dict=None,
+        use_D_obs=True,
+        lamb_obs=None,
+        zgrid=None,
+        filters=None,
+        conv=False,
+        precompute=False,
+):
+    # Extract information from SpecDictionary
+    if specdictionary is not None:
+        lamb_rest = specdictionary.lamb_rest
+        D_rest = specdictionary.D_rest
+        D_obs = specdictionary.D_obs
+        alpha_dict = specdictionary.alpha
+
+        if zgrid is not None:
+            if D_rest is not None:
+                if (specdictionary.D_allz is None or specdictionary._D_allz_convolved != conv):
+                    specdictionary.make_D_allz(lamb_obs, zgrid, filters=filters, conv=conv)
+            D_allz = specdictionary.D_allz
+
+    elif lamb_rest is None:
+        raise ValueError("lamb_rest is required!")
+
+    # Exclude observed-frame templates if requested
+    if not use_D_obs:
+        D_obs = None
+
+    # Precompute redshifted templates
+    if precompute and D_allz is None and D_rest is not None:
+
+        if isinstance(D_rest, np.ndarray):
+            D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
+        elif isinstance(D_rest, list):
+            D_allz = [utils.apply_redshift_all(D_i, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv) for D_i in D_rest]
+
+    return lamb_rest, D_rest, D_allz, D_obs, alpha_dict
+
+def _prepare_object_dicts(
+        spec_obs,
+        err_obs,
+        D_rest=None,
+        D_allz=None,
+        D_obs=None,
+        alpha_dict=None,
+        use_D_obs=True,
+        lamb_rest=None,
+        lamb_obs=None,
+        zgrid=None,
+        filters=None,
+        conv=False,
+):
+    # Select the dictionary to use for this object
+    processed = specdict.process_Dicts(
+        spec_obs,
+        err_obs,
+        D_rest=D_rest,
+        D_obs=D_obs,
+        alpha_dict=alpha_dict,
+        use_D_obs=use_D_obs,
+    )
+
+    D_rest = processed['D_rest']
+    D_obs = processed['D_obs']
+    idx_D = processed['idx_D']
+
+    # Select precomputed bank member
+    if isinstance(D_allz, list) and idx_D is not None:
+        D_allz = D_allz[idx_D]
+
+    # Construct redshifted templates if needed
+    if D_allz is None and D_rest is not None:
+        D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
+
+    # Combine observed- and rest-frame templates
+    if D_obs is not None:
+
+        if D_allz is not None:
+            D_allz = np.concatenate(
+                (
+                    np.broadcast_to(
+                        D_obs,
+                        (D_allz.shape[0], *D_obs.shape),
+                    ),
+                    D_allz,
+                ),
+                axis=1,
+            )
+        else:
+            D_allz = D_obs[None, :, :]
+
+    processed['D_allz'] = D_allz
+
+    return processed
+
+
+def _prepare_catalog(
+        cat=None,
+        lamb_obs=None,
+        spec_obs=None,
+        err_obs=None,
+        ztrue=None,
+):
+    if cat is not None:
+        lamb_obs = cat.lamb_obs
+        spec_obs = cat.spec_obs
+        err_obs = cat.err_obs
+        ztrue = getattr(cat, "ztrue", None)
+
+    elif lamb_obs is None:
+        raise ValueError("lamb_obs is required!")
+
+    if ztrue is None:
+        ztrue = np.full(len(spec_obs), None)
+
+    return lamb_obs, spec_obs, err_obs, ztrue
+
+
 

@@ -5,7 +5,7 @@
 Clone the repository:
 
 ```bash
-git clone https://github.com/pwang55/SpherexDictionaryLearning.git
+git clone https://github.com/pwang55/SPHERExDictionaryLearning.git
 cd SpherexDictionaryLearning
 ```
 
@@ -48,7 +48,28 @@ SpherexDictionaryLearning/
         └── plotting.py
 ```
 
-## 3. Modules and function reference
+## 3. Quick start
+
+### Import modules
+
+```python
+from dictlearn import data
+from dictlearn import specdictionary as specdict
+from dictlearn import learning
+from dictlearn import fitting
+from dictlearn import utilities as utils
+from dictlearn import plotting
+```
+
+Individual classes and functions can also be imported directly:
+
+```python
+from dictlearn.specdictionary import SpecDictionary
+from dictlearn.learning import learn_dicts
+```
+
+
+## 4. Modules and function reference
 
 ### specdictionary.py
 
@@ -101,24 +122,5 @@ SpherexDictionaryLearning/
 | `read_filters()` | Read SPHEREx filters and convert them to uniform format for faster convolving |
 
 
-## 4. Quick start
-
-### Import modules
-
-```python
-from dictlearn import data
-from dictlearn import specdictionary as specdict
-from dictlearn import learning
-from dictlearn import fitting
-from dictlearn import utilities as utils
-from dictlearn import plotting
-```
-
-Individual classes and functions can also be imported directly:
-
-```python
-from dictlearn.specdictionary import SpecDictionary
-from dictlearn.learning import learn_dicts
-```
 
 
