@@ -6,12 +6,29 @@ from . import fitting
 import copy
 
 
+def _copy_for_training(specdictionary):
+    """
+    Copy a SpecDictionary without copying cached
+    redshifted templates.
+    """
+    memo = {}
+
+    if specdictionary.D_allz is not None:
+        memo[id(specdictionary.D_allz)] = None
+
+    out = copy.deepcopy(specdictionary, memo)
+
+    out.D_allz = None
+    out._D_allz_convolved = False
+
+    return out
+
 def learn_dict(
         cat=None,
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
-        ztrue=None,
+        zspec=None,
         specdictionary=None,
         lamb_rest=None,
         Ndict=None,
@@ -37,11 +54,13 @@ def learn_dict(
         scale_past_data=True,
         train_order_seed=1,
         return_change_rates=False,
+        return_update_counts=True,
         return_specdictionary=False,
         initialize_seed=42,
-        modify_existing_specdictionary=False,
+        inplace=False,
         verbose=True,
         _t_current0=0,
+        _update_counts_rest0=None,
 ):
     '''
     Lower level specdictionary learning function for single spec dictionary.
@@ -49,11 +68,12 @@ def learn_dict(
     Algorithm used are based on `Online Learning for Matrix Factorization and Sparse Coding` (Mairal et al 2010), adapted to templates with 
     variable redshifts. Updates are applied to templates only at overlapping regions between signal and rest-frame templates.    
 
-    If Catalog instance is not provided (cat=None), lamb_obs, spec_obs, err_obs, ztrue are required.
+    If Catalog instance is not provided (cat=None), lamb_obs, spec_obs, err_obs, zspec are required.
 
     SpecDictionary instance has the highest priority; if specdictionary is provided, all other specdictionary initialization related settings will be ignored.
-    If specdictionary instance is not provided, D_rest/D_obs has priority over Ndict/Ndict_obs; 
-    Ndict/Ndict_obs are only used to initialize noise templates if no D_rest/D_obs are provided.
+
+    Otherwise, for each frame, specify either the template array D or the number of noise templates to initialize, but not both.
+    A and B must be supplied together and require the corresponding D. If both are omitted, they are initialized to zero.
 
     Sparse coding regularization parameter alpha is the L2 penalty for normalized X=D/err and y=spec/err. 
     Alpha_sig is in unit of correlation uncertainty (=1/ynorm), but noted that if both alpha and alpha_sig are provided,
@@ -62,14 +82,14 @@ def learn_dict(
     Parameters
     ----------
     cat : Catalog instance
-        Catalog class instance containing ztrue, lamb_obs, spec_obs and err_obs.
+        Catalog class instance containing zspec, lamb_obs, spec_obs and err_obs.
     lamb_obs : np.ndarray of shape (n_filts)
         Observed wavelength grid in micron; these are used if cat is not provided
     spec_obs : np.ndarray of shape (n_gals, n_filts)
         Observed fluxes, use if cat is not provided
     err_obs : np.ndarray of shape (n_gals, n_filts)
         Observed flux uncertainties, use if cat is not provided
-    ztrue : np.ndarray of shape (n_gals, )
+    zspec : np.ndarray of shape (n_gals, )
         True redshift used for training, use if cat is not provided
     specdictionary : SpecDictionary instance
         Initialized or read spec dictionary instance created by SpecDictionary Class
@@ -81,20 +101,20 @@ def learn_dict(
         Input starting rest-frame specdictionary. This WILL NOT be modified by input Ndict
     A_rest : np.ndarray of shape (n_dicts, n_dicts)
         Input starting rest-frame specdictionary learning A matrix.
-        If not provided, will be initialized to zeros for cold start
+        Must be supplied together with D_rest and B_rest. If both A_rest and B_rest are omitted, both matrices are initialized to zero.
     B_rest : np.ndarray of shape (n_wavelengths, n_dicts)
         Input starting rest-frame specdictionary learning B matrix
-        If not provided, will be initialized to zeros for cold start
+        Must be supplied together with D_rest and A_rest. If both A_rest and B_rest are omitted, both matrices are initialized to zero.
     Ndict_obs : int
         Number of obs-frame templates in the specdictionary; initialize if specdictionary is not given, ignored if specdictionary is provided
     D_obs : np.ndarray of shape (n_dicts, n_filts)
         Input starting observed-frame specdictionary. This WILL NOT be modified by input Ndict_obs
     A_obs : np.ndarray of shape (n_dicts, n_dicts)
         Input starting observed-frame specdictionary learning A matrix.
-        If not provided, will be initialized to zeros for cold start
+        Must be supplied together with D_obs and B_obs. If both A_obs and B_obs are omitted, both matrices are initialized to zero.
     B_obs : np.ndarray of shape (n_filts, n_dicts)
         Input starting observed-frame specdictionary learning B matrix
-        If not provided, will be initialized to zeros for cold start
+        Must be supplied together with D_obs and A_obs. If both A_obs and B_obs are omitted, both matrices are initialized to zero.
     fix_dicts_rest : int, default=0
         How many rest-frame templates to be freezed during learning, from the beginning of D_rest
     fix_dicts_obs : int, default=0
@@ -127,29 +147,38 @@ def learn_dict(
         If True, calculate each template's change rate between epochs and return it
         If return_specdictionary=False, this will be a key in output python dict
         If return_specdictionary=True, this will be saved as specdictionary_out.D_change_rates
+    return_update_counts : bool, default=True
+        Whether to accumulate rest-frame template update counts. Counts are recorded for wavelength elements within the
+        observed spectral coverage of each source when the corresponding template coefficient is nonzero and the template is not fixed. 
+        Existing counts are preserved across training runs.
+        If False, existing counts are preserved without incrementing.
     return_specdictionary : bool, default=False
         If True, return the learning result as a SpecDictionary instance
         If False, return will be just a python dict with keys {'D_rest', 'A_rest', 'B_rest', 'D_obs', 'A_obs', 'B_obs'}
     initialize_seed : int, default=42
         If D_rest and D_obs are being initialized with noise, the random seed for initialization
-    modify_existing_specdictionary : bool, default=False
+    inplace : bool, default=False
         If True and specdictionary instance is provided, directly modify such instance's attributes instead of creating a copy
-        If False and specdictionary instance is provided, always create a deepcopy of it
+        If False and specdictionary instance is provided, always create a copy of it
+        If True but specdictionary instance is not provided, this keyword is ignored
     verbose : bool, default=True
         Whether to print out learning & epoch progress
         
     Returns
     -------
     specdictionary_out : SpecDictionary instance or python dict
-        if return_specdictionary, the output will be a SpecDictionary instance with
-            specdictionary_out.D_rest/A_rest/B_rest/D_obs/A_obs/B_obs attributes
-        if not return_specdictionary, the output will just be a python dict with
-            {'D_rest', 'A_rest', 'B_rest', 'D_obs', 'A_obs', 'B_obs'}
+        if return_specdictionary, the output will be a SpecDictionary instance with several attributes
+        if not return_specdictionary, the output will just be a python dict with those attributes as keys
+
+    contents in specdictionary_out:
+        D_rest, A_rest, B_rest,
+        D_obs, A_obs, B_obs,
+        D_change_rates, update_counts_rest, t_current.
     '''
 
     if cat is not None:
         lamb_obs = cat.lamb_obs
-        ztrue = cat.z
+        zspec = cat.z
         spec_obs = cat.spec_obs
         err_obs = cat.err_obs
         Ngal = cat.Ndat
@@ -162,8 +191,13 @@ def learn_dict(
     if specdictionary is not None:
         if specdictionary._use_bank:
             raise ValueError('learn_dict() does not support specdictionary banks')
-        if not modify_existing_specdictionary:
-            specdictionary = copy.deepcopy(specdictionary)
+        if not inplace:
+            specdictionary = _copy_for_training(specdictionary)
+
+        # Training invalidates previously redshifted templates
+        specdictionary.D_allz = None
+        specdictionary._D_allz_convolved = False
+
         lamb_rest = specdictionary.lamb_rest
         D_rest = specdictionary.D_rest
         A_rest = specdictionary.A_rest
@@ -171,54 +205,72 @@ def learn_dict(
         D_obs = specdictionary.D_obs
         A_obs = specdictionary.A_obs
         B_obs = specdictionary.B_obs
-        t_current0 = getattr(specdictionary, "t_current", 0)
         
+        t_current0 = getattr(specdictionary, "t_current", 0)
+        update_counts_rest0 = getattr(specdictionary, "update_counts_rest", None)
+
         Ndict = specdictionary.Ndict
         Ndict_obs = specdictionary.Ndict_obs
 
     else:
         t_current0 = _t_current0  # previous steps supplied by caller
+        update_counts_rest0 = _update_counts_rest0
+
         if lamb_rest is None:
             raise ValueError("lamb_rest is required!")
+
+        for frame, N, D, A, B in (
+            ("rest", Ndict, D_rest, A_rest, B_rest),
+            ("obs", Ndict_obs, D_obs, A_obs, B_obs),
+        ):
+            if N is not None:
+                if not isinstance(N, (int, np.integer)):
+                    raise ValueError(f"Template count for {frame} must be an integer.")
+                if N < 0:
+                    raise ValueError(f"Template count for {frame} must be nonnegative.")
+
+            if D is not None and N is not None:
+                raise ValueError(f"Specify either D_{frame} or its template count, not both.")
+            if D is None and (A is not None or B is not None):
+                raise ValueError(f"A_{frame}/B_{frame} require D_{frame}.")
+            if (A is None) != (B is None):
+                raise ValueError(f"A_{frame} and B_{frame} must be supplied together.")
+
+        # Initialize rest-frame templates
         if D_rest is not None:
-            # if make_copy:
-            D_rest = copy.deepcopy(D_rest)
-            Ndict = D_rest.shape[0]
-            if A_rest is None or B_rest is None:
-                A_rest = np.zeros((Ndict, Ndict))
-                B_rest = np.zeros((len(lamb_rest), Ndict))
+            D_rest = D_rest.copy()
+            if D_rest.ndim != 2 or D_rest.shape[1] != len(lamb_rest):
+                raise ValueError("D_rest does not match lamb_rest")
+
         elif Ndict is not None and Ndict > 0:
-            D_rest = specdict.initialize_dicts(
+            D_rest = specdict.initialize_D(
                 Ndict=Ndict,
                 lamb_rest=lamb_rest,
-                initialize_seed=initialize_seed
+                initialize_seed=initialize_seed,
             )
-            A_rest = np.zeros((Ndict, Ndict))
-            B_rest = np.zeros((len(lamb_rest), Ndict))
-        else:
-            Ndict = 0
-            A_rest = None
-            B_rest = None
 
+        Ndict = specdict._get_Ndict(D_rest)
+        A_rest, B_rest = specdict._initialize_AB(D_rest, A_rest, B_rest)
+
+        if A_rest is not None:
+            A_rest = A_rest.copy()
+            B_rest = B_rest.copy()
+
+        # Initialize observed-frame templates
         if D_obs is not None:
-            # if make_copy:
-            D_obs = copy.deepcopy(D_obs)
-            Ndict_obs = D_obs.shape[0]
-            if A_obs is None or B_obs is None:
-                A_obs = np.zeros((Ndict_obs, Ndict_obs))
-                B_obs = np.zeros((len(lamb_obs), Ndict_obs))
+            D_obs = D_obs.copy()
+            if D_obs.ndim != 2 or D_obs.shape[1] != len(lamb_obs):
+                raise ValueError("D_obs does not match lamb_obs")
+
         elif Ndict_obs is not None and Ndict_obs > 0:
-            D_obs = specdict.initialize_dicts(
-                Ndict=Ndict_obs,
-                lamb_rest=lamb_obs,
-                initialize_seed=initialize_seed
-            )
-            A_obs = np.zeros((Ndict_obs, Ndict_obs))
-            B_obs = np.zeros((len(lamb_obs), Ndict_obs))
-        else:
-            Ndict_obs = 0
-            A_obs = None
-            B_obs = None
+            D_obs = specdict.initialize_D(Ndict=Ndict_obs, lamb_rest=lamb_obs, initialize_seed=initialize_seed)
+
+        Ndict_obs = specdict._get_Ndict(D_obs)
+        A_obs, B_obs = specdict._initialize_AB(D_obs, A_obs, B_obs)
+
+        if A_obs is not None:
+            A_obs = A_obs.copy()
+            B_obs = B_obs.copy()
 
     if Ndict == 0:
         D_rest_previous = None
@@ -228,10 +280,23 @@ def learn_dict(
         D_obs_previous = None
     else:
         D_obs_previous = D_obs.copy()
+
     if return_change_rates:
         D_change_rates = np.zeros((Ndict + Ndict_obs, Nepoch))
     else:
         D_change_rates = None
+
+    if Ndict > 0:
+        if update_counts_rest0 is not None:
+            update_counts_rest = np.array(update_counts_rest0, dtype=np.int64, copy=True)
+            if update_counts_rest.shape != D_rest.shape:
+                raise ValueError("update_counts_rest shape does not match D_rest")
+        elif return_update_counts:
+            update_counts_rest = np.zeros(D_rest.shape, dtype=np.int64)
+        else:
+            update_counts_rest = None
+    else:
+        update_counts_rest = None
 
     if remove_old_ab_info:
         if Ndict > 0:
@@ -258,7 +323,7 @@ def learn_dict(
                 str_i_gal0_plus1 = str(i_gal0+1).zfill(ndigits_training)
                 print(f"\rTraining epochs: {i_epoch+1}/{Nepoch} ({str_i_gal0_plus1}/{Ngal} sources)", end="")
 
-            zinput = ztrue[i_gal]
+            zinput = zspec[i_gal]
 
             t_current = i_gal0 + i_epoch * Ngal + 1 + t_current0
             if scale_past_data:
@@ -337,6 +402,11 @@ def learn_dict(
 
                 A_rest = A_rest * AB_scale_factor + coefs_rest[:,None] @ coefs_rest[:,None].T
                 B_rest = B_rest * AB_scale_factor + spec_rest[:,None] @ coefs_rest[:,None].T
+
+                if return_update_counts:
+                    for j in range(fix_dicts_rest, Ndict):
+                        if coefs_rest[j] != 0:
+                            update_counts_rest[j, j_update] += 1
 
                  # iterative over A and B matrices until converge or max_AB_loop, only for Ndicts
                 for j in range(fix_dicts_rest, Ndict):
@@ -432,33 +502,60 @@ def learn_dict(
     if verbose:
         print("")
 
-    if not return_specdictionary:
-        outs = {
-            'D_rest': D_rest,
-            'A_rest': A_rest,
-            'B_rest': B_rest,
-            'D_obs': D_obs,
-            'A_obs': A_obs,
-            'B_obs': B_obs,
-            'D_change_rates': D_change_rates,
-            't_current': t_current,
-        }
-    else:
-        outs = specdict.SpecDictionary(
+    # --------------------------------------------------
+    # Collect training results
+    # --------------------------------------------------
+
+    outs = {
+        'D_rest': D_rest,
+        'A_rest': A_rest,
+        'B_rest': B_rest,
+        'D_obs': D_obs,
+        'A_obs': A_obs,
+        'B_obs': B_obs,
+        'D_change_rates': D_change_rates,
+        'update_counts_rest': update_counts_rest,
+        't_current': t_current,
+    }
+
+    # --------------------------------------------------
+    # Construct an instance only if necessary
+    # --------------------------------------------------
+
+    if specdictionary is None and return_specdictionary:
+
+        specdictionary = specdict.SpecDictionary(
             lamb_rest=lamb_rest,
             lamb_obs=lamb_obs,
             lamb_obs_size=len(lamb_obs),
-            Ndict=Ndict,
-            Ndict_obs=Ndict_obs,
             D_rest=D_rest,
             A_rest=A_rest,
             B_rest=B_rest,
             D_obs=D_obs,
             A_obs=A_obs,
             B_obs=B_obs,
+            normalize_supplied_dicts=False,
         )
-        outs.D_change_rates = D_change_rates
-        outs.t_current = t_current
+
+    # --------------------------------------------------
+    # Update the working SpecDictionary instance
+    # --------------------------------------------------
+
+    if specdictionary is not None:
+
+        for key, value in outs.items():
+            setattr(specdictionary, key, value)
+
+        specdictionary.D_allz = None
+        specdictionary._D_allz_convolved = False
+
+    # --------------------------------------------------
+    # Return requested output type
+    # --------------------------------------------------
+
+    if return_specdictionary:
+        return specdictionary
+
     return outs
 
 
@@ -468,7 +565,7 @@ def learn_dicts(
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
-        ztrue=None,
+        zspec=None,
         specdictionary=None,
         lamb_rest=None,
         Ndict=None,
@@ -499,7 +596,8 @@ def learn_dicts(
         initialize_dicts_seed=42,
         train_order_seed=1,
         return_change_rates=False,
-        make_specdictionary_copy=False,
+        return_update_counts=True,
+        inplace=False,
         verbose=True,
 ):
     '''
@@ -509,31 +607,31 @@ def learn_dicts(
     with input catalog. Algorithm used are based on `Online Learning for Matrix Factorization and Sparse Coding` (Mairal et al 2010), adapted to templates with 
     variable redshifts. Updates are applied to templates only at overlapping regions between signal and rest-frame templates. 
 
-    If Catalog instance is not provided (cat=None), lamb_obs, spec_obs, err_obs, ztrue are required.
+    If Catalog instance is not provided (cat=None), lamb_obs, spec_obs, err_obs, zspec are required.
 
     SpecDictionary instance has the highest priority; if specdictionary is provided, all other specdictionary initialization related settings will be ignored.
-    If SpecDictionary instance is not provided, D_rest/D_obs has priority over Ndict/Ndict_obs; 
-    Ndict/Ndict_obs are only used to initialize noise templates if no D_rest/D_obs are provided.
+
+    Otherwise, for each frame, specify either the template array D or the number of noise templates to initialize, but not both.
+    A and B must be supplied together and require the corresponding D. If both are omitted, they are initialized to zero.
 
     Sparse coding regularization parameter alpha is the L2 penalty for normalized X=D/err and y=spec/err. 
     Alpha_sig is in unit of correlation uncertainty (=1/ynorm), but noted that if both alpha and alpha_sig are provided,
     only the maximum of the two will be set.
     
-    Unlike the lower level function learn_dict(), this function always return galaxy spectra SpecDictionary instance. If input SpecDictionary instance is given,
-    It will be modified unless make_specdictionary_copy=True.
-
+    Unlike the lower level function learn_dict(), this function always return galaxy spectra SpecDictionary instance. 
+    If input SpecDictionary instance is given, a copy will be returned unless inplace=True
 
     Parameters
     ----------
     cat : Catalog instance
-        Catalog class instance containing ztrue, lamb_obs, spec_obs and err_obs.
+        Catalog class instance containing zspec, lamb_obs, spec_obs and err_obs.
     lamb_obs : np.ndarray of shape (n_filts)
         Observed wavelength grid in micron; these are used if cat is not provided
     spec_obs : np.ndarray of shape (n_gals, n_filts)
         Observed fluxes, use if cat is not provided
     err_obs : np.ndarray of shape (n_gals, n_filts)
         Observed flux uncertainties, use if cat is not provided
-    ztrue : np.ndarray of shape (n_gals, )
+    zspec : np.ndarray of shape (n_gals, )
         True redshift used for training, use if cat is not provided
     specdictionary : SpecDictionary instance
         Initialized or read SpecDictionary instance created by SpecDictionary Class
@@ -600,10 +698,16 @@ def learn_dicts(
         The random seed for permutation of objects in each epoch
     return_change_rates : bool, default=False
         If True, calculate each template's change rate between epochs and saved as specdictionary_out.D_change_rates
+    return_update_counts : bool, default=True
+        Whether to accumulate rest-frame template update counts. Counts are recorded for wavelength elements within the
+        observed spectral coverage of each source when the corresponding template coefficient is nonzero and the template is not fixed. 
+        Existing counts are preserved across training runs.
+        If False, existing counts are preserved without incrementing.
     initialize_seed : int, default=42
         If D_rest and D_obs are being initialized with noise, the random seed for initialization
-    make_specdictionary_copy : bool, default=False
-        If True and SpecDictionary instance is provided, a copied SpecDictionary will be returned, and the input will not be modified
+    inplace : bool, default=False
+        If True and SpecDictionary instance is provided, the SpecDictionary will be modified inplace
+        If no SpecDictionary is supplied, construct and train a new instance regardless of this setting
     verbose : bool, default=True
         Whether to print out learning & epoch progress
         
@@ -617,25 +721,16 @@ def learn_dicts(
         # set below to zero in case both cat and either one below is supplied
         spec_obs = None
         err_obs = None
-        ztrue = None
+        zspec = None
 
     if lamb_obs is None:
         raise ValueError("lamb_obs is required!")
 
-    use_dict_bank = False
-    if specdictionary is not None:
-        use_dict_bank = specdictionary._use_bank
-    elif (
-        (D_rest is not None and isinstance(D_rest, list)) 
-        or (D_obs is not None and isinstance(D_obs, list)) 
-        or (alpha_dict is not None and isinstance(alpha_dict, np.ndarray))
-        or (Ndict is not None and isinstance(Ndict, np.ndarray))
-        or (Ndict_obs is not None and isinstance(Ndict_obs, np.ndarray))
-    ):
-        use_dict_bank = True
-
     # if specdictionary is not provided, use other information to construct a specdictionary instance
     if specdictionary is None:
+        D_rest, A_rest, B_rest, D_obs, A_obs, B_obs = copy.deepcopy(
+            (D_rest, A_rest, B_rest, D_obs, A_obs, B_obs)
+        )
         specdictionary = specdict.SpecDictionary(
             lamb_rest=lamb_rest,
             lamb_obs=lamb_obs,
@@ -653,9 +748,14 @@ def learn_dicts(
             A_obs=A_obs,
             B_obs=B_obs,
         )
-    elif make_specdictionary_copy:
-        specdictionary = copy.deepcopy(specdictionary)
+    elif not inplace:
+        specdictionary = _copy_for_training(specdictionary)
 
+    # Training invalidates previously redshifted templates
+    specdictionary.D_allz = None
+    specdictionary._D_allz_convolved = False
+
+    use_dict_bank = specdictionary._use_bank
     lamb_rest = specdictionary.lamb_rest
     alpha_dict = specdictionary.alpha
 
@@ -666,7 +766,7 @@ def learn_dicts(
             lamb_obs=lamb_obs,
             spec_obs=spec_obs,
             err_obs=err_obs,
-            ztrue=ztrue,
+            zspec=zspec,
             specdictionary=specdictionary,
             lamb_rest=lamb_rest,
             fix_dicts_rest=fix_dicts_rest,
@@ -684,7 +784,9 @@ def learn_dicts(
             scale_past_data=scale_past_data,
             train_order_seed=train_order_seed,
             return_change_rates=return_change_rates,
+            return_update_counts=return_update_counts,
             return_specdictionary=True,
+            inplace=True,
             verbose=verbose,
         )
 
@@ -695,6 +797,9 @@ def learn_dicts(
             specdictionary.D_change_rates = []
         else:
             specdictionary.D_change_rates = None
+
+        update_counts_rest0 = getattr(specdictionary, "update_counts_rest", None)
+        specdictionary.update_counts_rest = []
 
         if alpha_dict is None:
             raise ValueError("alpha_dict is required for training specdictionary bank")
@@ -738,7 +843,7 @@ def learn_dicts(
                 lamb_obs=lamb_obs,
                 spec_obs=spec_obs,
                 err_obs=err_obs,
-                ztrue=ztrue,
+                zspec=zspec,
                 lamb_rest=lamb_rest,
                 D_rest=D_rest_bi,
                 A_rest=A_rest_bi,
@@ -760,10 +865,11 @@ def learn_dicts(
                 scale_past_data=scale_past_data,
                 train_order_seed=train_order_seed,
                 return_change_rates=return_change_rates,
+                return_update_counts=return_update_counts,
                 return_specdictionary=False,
-                # modify_existing_specdictionary=True,
                 verbose=verbose,
                 _t_current0=specdictionary.t_current[bi],
+                _update_counts_rest0=(update_counts_rest0[bi] if update_counts_rest0 is not None else None),
             )
 
             if isinstance(specdictionary.Ndict, np.ndarray) and specdictionary.Ndict[bi] > 0:
@@ -778,6 +884,12 @@ def learn_dicts(
 
             if return_change_rates:
                 specdictionary.D_change_rates.append(learn_out['D_change_rates'])
+
+            # if return_update_counts:
+            specdictionary.update_counts_rest.append(learn_out['update_counts_rest'])
+
+        if all(c is None for c in specdictionary.update_counts_rest):
+            specdictionary.update_counts_rest = None
 
     return specdictionary
 

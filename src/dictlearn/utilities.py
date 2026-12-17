@@ -308,15 +308,15 @@ def evaluate_zpdf(
     logpdf=None, 
     error=True, 
     error_probline=0.317/2, 
-    ztrue=None, 
-    ztrue_idx=None, 
+    zspec=None, 
+    zspec_idx=None, 
     weighted_results=False
     ):
     '''
     Evaluate zPDF and return several statistics.
     Several input options are available and only one pdf is needed, either pdf, logpdf or cost. They do not need to be normalized.
 
-    Returns z_mean, z_median, z_pdfmax, zl, zu, zstd, z_wtd_mean, z_wtd_median, ztrue_pit
+    Returns z_mean, z_median, z_pdfmax, zl, zu, zstd, z_wtd_mean, z_wtd_median, zspec_pit
 
     Parameters
     ----------
@@ -333,10 +333,10 @@ def evaluate_zpdf(
     error_probline : float, default=0.317/2
         Probability to evaluate lower/upper redshift, default is equivalent to 68.3% redshift bounds.
         This value is used to integrate zPDF in both side until probability reaches error_probline.
-    ztrue : float, default=None
-        If provided, calculate PIT (probability integral transform) at ztrue, which is zCDF(ztrue) from 0
-    ztrue_idx : int, default=None
-        If ztrue exist within zgrid, use index directly to simplify calculation for zPIT
+    zspec : float, default=None
+        If provided, calculate PIT (probability integral transform) at zspec, which is zCDF(zspec) from 0
+    zspec_idx : int, default=None
+        If zspec exist within zgrid, use index directly to simplify calculation for zPIT
     weighted_results : bool, default=False
         If True, also calculated zmean and zmed that are weighted by (1+z)
         This means zmean_weighted minimize ((z-zmean')/(1+z))^2, etc
@@ -359,8 +359,8 @@ def evaluate_zpdf(
         mean redshift weighted by (1+z), will be -99 if weighted_results=False
     z_wtd_median : float
         median redshift weighted by (1+z), will be -99 if weighted_results=False
-    ztrue_pit : float
-        Probability integral transform at ztrue (zCDF(ztrue)), will be -99 if ztrue is not supplied
+    zspec_pit : float
+        Probability integral transform at zspec (zCDF(zspec)), will be -99 if zspec is not supplied
     '''
     if pdf is not None:
         zpdf = pdf
@@ -415,20 +415,18 @@ def evaluate_zpdf(
         z_wtd_mean = -99.0
         z_wtd_median = -99.0
 
-    if ztrue is not None:
-        if ztrue_idx is not None:
-            ztrue_pit = zcdf[ztrue_idx]
-        else:
-            if np.isin(ztrue, zgrid):
-                ztrue_idx = np.searchsorted(zgrid, ztrue)
-                ztrue_pit = zcdf[ztrue_idx]
+    zspec_pit = -99.0
+    if zspec is not None:
+        if np.isfinite(zspec) and zspec >= 0:
+            if zspec_idx is not None:
+                zspec_pit = zcdf[zspec_idx]
             else:
-                ztrue_idx1 = np.searchsorted(zgrid, ztrue) - 1
-                ztrue_idx2 = ztrue_idx1 + 1
-                ztrue_pit = zcdf[ztrue_idx1] + ((ztrue-zgrid[ztrue_idx1])/(zgrid[ztrue_idx2]-zgrid[ztrue_idx1])) * (zcdf[ztrue_idx2]-zcdf[ztrue_idx1])
-    else:
-        ztrue_pit = -99.0
-    return z_mean, z_median, z_pdfmax, zl, zu, zstd, z_wtd_mean, z_wtd_median, ztrue_pit
+                # zspec_idx1 = np.searchsorted(zgrid, zspec) - 1
+                # zspec_idx2 = zspec_idx1 + 1
+                # zspec_pit = zcdf[zspec_idx1] + ((zspec-zgrid[zspec_idx1])/(zgrid[zspec_idx2]-zgrid[zspec_idx1])) * (zcdf[zspec_idx2]-zcdf[zspec_idx1])
+                zspec_pit = np.interp(zspec, zgrid, zcdf)
+
+    return z_mean, z_median, z_pdfmax, zl, zu, zstd, z_wtd_mean, z_wtd_median, zspec_pit
 
 def nmad_eta(zs, zp, eta_method=0):
     '''

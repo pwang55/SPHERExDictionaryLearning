@@ -30,7 +30,7 @@ class Catalog:
         # ----------------------------------------------------
         if filetype == '.npz':
             with np.load(pathfile) as data:
-                ztrue = (
+                zspec = (
                     data['z'][istart:]
                     if 'z' in data else None
                 )
@@ -78,7 +78,7 @@ class Catalog:
             ).slice(istart)
 
             # Spectroscopic redshift
-            ztrue = (
+            zspec = (
                 data['z_specz'].to_numpy()
                 if 'z_specz' in names else None
             )
@@ -140,13 +140,24 @@ class Catalog:
 
         snr = spec_obs/err_obs
 
+        # Standardize missing or invalid true redshifts
+        if zspec is None:
+            zspec = np.full(len(spec_obs), -99.0)
+        else:
+            zspec = np.asarray(zspec, dtype=float)
+            zspec = np.where(
+                np.isfinite(zspec) & (zspec >= 0),
+                zspec,
+                -99.0,
+            )
+
         try:
             spec_obs_original = data['spectra_original'][istart:]
         except: 
             spec_obs_original = spec_obs.copy()
 
         if Ndat is None:
-            Ndat = len(ztrue)
+            Ndat = len(spec_obs)
         snr[np.isnan(snr)] = 0.0
         snr_norm = np.linalg.norm(snr, axis=1)
         if min_ynorm is not None:
@@ -154,7 +165,7 @@ class Catalog:
         else:
             snr_mask = np.full(shape=len(snr_norm), fill_value=True)
 
-        ztrue = ztrue[snr_mask][:Ndat]
+        zspec = zspec[snr_mask][:Ndat]
         spec_obs = spec_obs[snr_mask][:Ndat]
         spec_obs_original = spec_obs_original[snr_mask][:Ndat]
         err_obs = err_obs[snr_mask][:Ndat]
@@ -169,10 +180,10 @@ class Catalog:
         if sort_ynorm:
             idx_sort = np.argsort(snr_norm)[::-1]
         else:
-            idx_sort = np.arange(len(ztrue))
+            idx_sort = np.arange(len(zspec))
 
-        self.ztrue = ztrue[idx_sort]
-        self.z = ztrue[idx_sort]
+        self.zspec = zspec[idx_sort]
+        self.z = zspec[idx_sort]    # TEMP
         self.lamb_obs = lamb_obs
         self.spec_obs = spec_obs[idx_sort]
         self.spec_obs_original = spec_obs_original[idx_sort]
@@ -307,3 +318,11 @@ def read_filters(filter_list, half_length=105, return_lamb_obs=False, response_t
         results = filters
 
     return results
+
+
+def read_lamb_obs(filename):
+    """
+    Read observed wavelengths from the second column of the central wavelength txt file.
+    """
+    return np.genfromtxt(filename, usecols=1, ndmin=1)
+

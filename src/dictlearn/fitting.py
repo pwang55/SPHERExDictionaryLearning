@@ -4,8 +4,8 @@ from . import utilities as utils
 from . import specdictionary as specdict
 from numba import jit, njit
 import multiprocessing as mp
-
-
+import pickle
+from pathlib import Path
 
 def larslasso_zgrid(
         lamb_obs,
@@ -19,7 +19,7 @@ def larslasso_zgrid(
         use_D_obs=True,
         alpha_dict=None,
         zgrid=None,
-        ztrue=None,
+        zspec=None,
         alpha=0.0,
         alpha_sig=0.0,
         positive=True,
@@ -70,9 +70,9 @@ def larslasso_zgrid(
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     zgrid : np.ndarray of shape (n_z, )
         Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
-    ztrue : float, default=None
+    zspec : float, default=None
         True redshift of the input object. This is only used to calculate probability integral transform (PIT) of true redshift, which is
-        the integrated probability of the pdf from 0 to ztrue
+        the integrated probability of the pdf from 0 to zspec
     alpha : float, default=0.0
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0
@@ -146,7 +146,7 @@ def larslasso_zgrid(
         - 'zgrid' (np.ndarray) : the zgrid used in the fit
         - 'cost_zgrid' (np.ndarray) : cost function value of LARS-lasso at each redshift
         - 'alpha_path' (np.ndarray) : LARS-lasso alpha (activation dot product) path
-        - 'ztrue_pit' (float) : PIT at ztrue (integration of zPDF from 0 to ztrue), if zture is not provided, PIT=-99
+        - 'zspec_pit' (float) : PIT at zspec (integration of zPDF from 0 to zspec), if zture is not provided, PIT=-99
         - 'pdf' (np.ndarray) : zPDF normalized to peak=1
         - 'logpdf' (np.ndarray) : log(zPDF)
     '''
@@ -169,7 +169,8 @@ def larslasso_zgrid(
 
     # Observed-frame-only fitting
     if D_rest is None and D_allz is None and D_obs is not None:
-        ztrue = 0.0
+        # zspec = 0.0
+        zspec = -99.0
         zgrid = np.array([0.0])
         error = False
 
@@ -236,8 +237,8 @@ def larslasso_zgrid(
     if pz is not None:
         pdf = pdf * pz
         pdf = pdf / np.max(pdf)
-    zpdf_outputs = utils.evaluate_zpdf(zgrid=zgrid, pdf=pdf, error=error, error_probline=probline, ztrue=ztrue)
-    zbest, zmedian, zpdfmax, zlower, zupper, zstd, _, _, ztrue_pit = zpdf_outputs
+    zpdf_outputs = utils.evaluate_zpdf(zgrid=zgrid, pdf=pdf, error=error, error_probline=probline, zspec=zspec)
+    zbest, zmedian, zpdfmax, zlower, zupper, zstd, _, _, zspec_pit = zpdf_outputs
 
     idx_zpeak = np.argmax(pdf)
     coef_zpeak = coefs_zgrid[idx_zpeak]
@@ -290,7 +291,7 @@ def larslasso_zgrid(
         'zgrid': zgrid,
         'cost_zgrid': cost_zgrid,
         'alpha_path': alpha_path_zpeak,
-        'ztrue_pit': ztrue_pit,
+        'zspec_pit': zspec_pit,
         'logpdf': logpdf,
         'pdf': pdf
     }
@@ -309,7 +310,7 @@ def marginalize_zgrid(
         use_D_obs=True,
         alpha_dict=None,
         zgrid=None,
-        ztrue=None,
+        zspec=None,
         alpha=0.0,
         alpha_sig=0.0,
         filters=None,
@@ -322,7 +323,7 @@ def marginalize_zgrid(
         zmax=3.0,
         scale_1plusz=True,
         probline=0.317/2,
-        zoutput=None,
+        zoutput='zpeak',
         pz=None,
 ):
     '''
@@ -358,9 +359,9 @@ def marginalize_zgrid(
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     zgrid : np.ndarray of shape (n_z, )
         Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
-    ztrue : float, default=None
+    zspec : float, default=None
         True redshift of the input object. This is only used to calculate probability integral transform (PIT) of true redshift, which is
-        the integrated probability of the pdf from 0 to ztrue
+        the integrated probability of the pdf from 0 to zspec
     alpha : float, default=0.0
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0
@@ -412,7 +413,7 @@ def marginalize_zgrid(
         - 'zstd' (float) : standard deviation of zPDF, defined as square root of the second raw moment minus the square of the first raw moment (mean)
         - 'idx_D' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
         - 'zgrid' (np.ndarray) : the zgrid used in the fit
-        - 'ztrue_pit' (float) : PIT at ztrue (integration of zPDF from 0 to ztrue), if zture is not provided, PIT=-99
+        - 'zspec_pit' (float) : PIT at zspec (integration of zPDF from 0 to zspec), if zture is not provided, PIT=-99
         - 'pdf' (np.ndarray) : zPDF normalized to peak=1
         - 'logpdf' (np.ndarray) : log(zPDF)
 
@@ -502,8 +503,8 @@ def marginalize_zgrid(
     if pz is not None:
         pdf = pdf * pz
         pdf = pdf / np.max(pdf)
-    zpdf_out = utils.evaluate_zpdf(zgrid, pdf=pdf, ztrue=ztrue, error_probline=probline)
-    z_mean, z_median, z_pdfmax, zl, zu, zstd, _, _, ztrue_pit = zpdf_out
+    zpdf_out = utils.evaluate_zpdf(zgrid, pdf=pdf, zspec=zspec, error_probline=probline)
+    z_mean, z_median, z_pdfmax, zl, zu, zstd, _, _, zspec_pit = zpdf_out
 
     outputs_dict = {
         'zpeak': z_pdfmax,
@@ -514,7 +515,7 @@ def marginalize_zgrid(
         'zstd': zstd,
         'idx_D': idx_D,
         'zgrid': zgrid,
-        'ztrue_pit': ztrue_pit,
+        'zspec_pit': zspec_pit,
         'logpdf': log_pdfs,
         'pdf': pdf
     }
@@ -927,7 +928,8 @@ def fit_cat_worker(
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
-        ztrue=None,
+        zspec=None,
+        spherex_id=None,
         specdictionary=None,
         lamb_rest=None,
         D_rest=None,
@@ -967,8 +969,10 @@ def fit_cat_worker(
         Observed fluxes, use if cat is not provided
     err_obs : np.ndarray of shape (n_gals, n_filts)
         Observed flux uncertainties, use if cat is not provided
-    ztrue : np.ndarray of shape (n_gals, )
+    zspec : np.ndarray of shape (n_gals, )
         True redshift of catalog, only used to calculate PIT (probability integral transform) for diagnosis purpose
+    spherex_id : np.ndarray of shape (n_gals, )
+        Input SPHERExRefID to be passed to output files
     specdictionary : Galaxy spectra dictionary instance
         Spec dictionary or bank to fit galaxy with, from SpecDictionary Class. 
         This will make the function ignore lamb_rest, D_rest/D_obs, alpha_dict
@@ -1037,18 +1041,19 @@ def fit_cat_worker(
         - 'zstd' (np.ndarray) : all standard deviation of zPDFs, defined as square root of the second raw moment minus the square of the first raw moment (mean)
         - 'coefs' (np.ndarray) : all zpeak LARS-lasso coefficients, padded to the same length: np.array([coef_obs, 0, 0, ..., coef_rest, 0, 0, ...])
         - 'bs' (np.ndarray) : all LARS-lasso offsets at zpeaks
-        - 'ztrue_pit' (np.ndarray) : all PIT of ztrue (integral of zPDFs from 0 to ztrue)
+        - 'zspec_pit' (np.ndarray) : all PIT of zspec (integral of zPDFs from 0 to zspec)
         - 'logpdf' (np.ndarray) : if return_logpdf=True, the log(zPDF) of all sources
     '''
 
     zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    lamb_obs, spec_obs, err_obs, ztrue = _prepare_catalog(
+    lamb_obs, spec_obs, err_obs, zspec, spherex_id = _prepare_catalog(
         cat=cat,
         lamb_obs=lamb_obs,
         spec_obs=spec_obs,
         err_obs=err_obs,
-        ztrue=ztrue,
+        zspec=zspec,
+        spherex_id=spherex_id,
     )
 
     fit_zgrid_kws = dict(fit_zgrid_kws or {})
@@ -1085,7 +1090,7 @@ def fit_cat_worker(
     zstd_fitted = np.zeros(Ngal)
     coefs_fitted = np.zeros((Ngal, Ndict_max+Ndict_obs_max))
     bs_fitted = np.zeros(Ngal)
-    ztrue_pit_fitted = np.zeros(Ngal)
+    zspec_pit_fitted = np.full(Ngal, -99.0)
     if return_logpdf:
         logpdf_fitted = np.zeros((Ngal, len(zgrid)))
     else:
@@ -1117,7 +1122,7 @@ def fit_cat_worker(
             alpha_dict=alpha_dict,
             alpha=alpha,
             alpha_sig=alpha_sig,
-            ztrue=ztrue[i],
+            zspec=zspec[i],
             zgrid=zgrid,
             filters=filters,
             conv=conv,
@@ -1133,12 +1138,13 @@ def fit_cat_worker(
         zstd_fitted[i] = fit_out['zstd']
         coefs_fitted[i] = fit_out['coef']
         bs_fitted[i] = fit_out['b']
-        ztrue_pit_fitted[i] = fit_out['ztrue_pit']
+        zspec_pit_fitted[i] = fit_out['zspec_pit']
         if return_logpdf:
             logpdf_fitted[i] = fit_out['logpdf']
 
     results = {
-        'ztrue': ztrue,
+        'SPHERExRefID': spherex_id,
+        'zspec': zspec,
         'zpeak': zpeak_fitted,
         'zbest': zbest_fitted,
         'zmed': zmed_fitted,
@@ -1147,7 +1153,7 @@ def fit_cat_worker(
         'zstd': zstd_fitted,
         'coefs': coefs_fitted,
         'bs': bs_fitted,
-        'ztrue_pit': ztrue_pit_fitted,
+        'zspec_pit': zspec_pit_fitted,
         'logpdf': logpdf_fitted,
     }
     return results
@@ -1158,7 +1164,8 @@ def fit_cat_Process(
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
-        ztrue=None,
+        zspec=None,
+        spherex_id=None,
         nthread=4,
         specdictionary=None,
         lamb_rest=None,
@@ -1191,8 +1198,10 @@ def fit_cat_Process(
         Observed fluxes, use if cat is not provided
     err_obs : np.ndarray of shape (n_gals, n_filts)
         Observed flux uncertainties, use if cat is not provided
-    ztrue : np.ndarray of shape (n_gals, )
+    zspec : np.ndarray of shape (n_gals, )
         True redshift of catalog, only used to calculate PIT (probability integral transform) for diagnosis purpose
+    spherex_id : np.ndarray of shape (n_gals, )
+        Input SPHERExRefID to be passed to output files
     nthread : int, default=4
         How many threads to split data to for multiprocessing.Process
     specdictionary : Galaxy spectra dictionary instance
@@ -1263,18 +1272,19 @@ def fit_cat_Process(
         - 'zstd' (np.ndarray) : all standard deviation of zPDFs, defined as square root of the second raw moment minus the square of the first raw moment (mean)
         - 'coefs' (np.ndarray) : all zpeak LARS-lasso coefficients, padded to the same length: np.array([coef_obs, 0, 0, ..., coef_rest, 0, 0, ...])
         - 'bs' (np.ndarray) : all LARS-lasso offsets at zpeaks
-        - 'ztrue_pit' (np.ndarray) : all PIT of ztrue (integral of zPDFs from 0 to ztrue)
+        - 'zspec_pit' (np.ndarray) : all PIT of zspec (integral of zPDFs from 0 to zspec)
         - 'logpdf' (np.ndarray) : if return_logpdf=True, the log(zPDF) of all sources
     '''
 
     zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    lamb_obs, spec_obs, err_obs, ztrue = _prepare_catalog(
+    lamb_obs, spec_obs, err_obs, zspec, spherex_id = _prepare_catalog(
         cat=cat,
         lamb_obs=lamb_obs,
         spec_obs=spec_obs,
         err_obs=err_obs,
-        ztrue=ztrue,
+        zspec=zspec,
+        spherex_id=spherex_id,
     )
 
     Ngal = len(spec_obs)
@@ -1333,7 +1343,8 @@ def fit_cat_Process(
             kwargs=dict(
                 spec_obs=spec_obs[idx],
                 err_obs=err_obs[idx],
-                ztrue=ztrue[idx],
+                zspec=zspec[idx],
+                spherex_id=spherex_id[idx] if spherex_id is not None else None,
                 verbose=verbose and mi == 0,
                 **worker_kws,
             ),
@@ -1475,6 +1486,15 @@ def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normaliz
         log_pdf = log_pdf + np.sum(np.log(lmb))
     return log_pdf
 
+def save_fitted_results(
+        results,
+        path='.',
+        filename='results.pkl'
+):
+    out_path = Path(path)
+    out_file = out_path / filename
+    with open(out_file, "wb") as f:
+        pickle.dump(results, f, protocol=pickle.HIGHEST_PROTOCOL)
 
 # ============================================================================
 # internal helper functions
@@ -1606,21 +1626,35 @@ def _prepare_catalog(
         lamb_obs=None,
         spec_obs=None,
         err_obs=None,
-        ztrue=None,
+        zspec=None,
+        spherex_id=None,
 ):
     if cat is not None:
         lamb_obs = cat.lamb_obs
         spec_obs = cat.spec_obs
         err_obs = cat.err_obs
-        ztrue = getattr(cat, "ztrue", None)
+        zspec = getattr(cat, "zspec", None)
+        spherex_id = getattr(cat, "SPHERExRefID", None)
 
     elif lamb_obs is None:
         raise ValueError("lamb_obs is required!")
 
-    if ztrue is None:
-        ztrue = np.full(len(spec_obs), None)
+    # if zspec is None:
+        # zspec = np.full(len(spec_obs), None)
+    if zspec is None:
+        zspec = np.full(len(spec_obs), -99.0)
+    else:
+        zspec = np.asarray(zspec, dtype=float)
+        zspec = np.where(
+            np.isfinite(zspec) & (zspec >= 0),
+            zspec,
+            -99.0,
+        )
 
-    return lamb_obs, spec_obs, err_obs, ztrue
+    if spherex_id is not None:
+        spherex_id = np.asarray(spherex_id)
+
+    return lamb_obs, spec_obs, err_obs, zspec, spherex_id
 
 
 

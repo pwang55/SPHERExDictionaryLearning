@@ -1,6 +1,7 @@
 import numpy as np
 from pathlib import Path
 import h5py
+import copy
 # import warnings
 from . import utilities as utils
 
@@ -25,21 +26,29 @@ class SpecDictionary:
             D_obs=None,
             A_obs=None,
             B_obs=None,
+            normalize_supplied_dicts=True,
     ):
         '''
-        Spectral Dictionary Class
+        Spectral Dictionary Class for SPHEREx Dictionary Learning
         This initialize or read from file and generate a SpecDictionary instance.
-        Ndict and Ndict_obs will always override any input, either from dictfile or D_rest/D_obs.
-        
-        If Ndict, Ndict_obs, alpha are given as array, this SpecDictionary instance will be a spec dictionary bank containing multiple dictionaries.
-        In this case, alpha is required to describe the central alpha for each spec dictionary. The format of D_rest will be
-        [ array(Ndict0, n_wavelengths), array(Ndict1, n_wavelengths), ... ] for Ndict = np.array([Ndict0, Ndict1, ...])
 
-        dictfile has the highest priority; if supplied, SpecDictionary will use it as a starting point.
-        If D_rest/D_obs is supplied, the initialized SpecDictionary will contain those. They can be either ndarray or list of array, but
-        they have to be consistent with each other (you cannot mix bank with single spec dictionary).
+        There are 3 methods to construct the instance:
+            1. Read from file with dictfile without modification. Ndict, Ndict_obs, alpha and D/A/B initialization parameters cannot be supplied together with dictfile.
+            2. Initialize from noise by specifying Ndict and/or Ndict_obs. Noise templates and zero matrices for A/B will be generated
+            3. Initialize from supplied D_rest and/or D_obs; Ndict and Ndict_obs will be calculated from them. Optionally, A, B matrices can be supplied too
+
+        Method 2 and 3 can be mixed for D_rest and D_obs separately; for example, you can specify Ndict=5 and supply D_obs.
+
+        Additional noise templates can be introduced using expand(), which returns a new SpecDictionary instance.
+        
+        Spectral dictionary bank mode is determined by alpha; if alpha is an array, initialized D_rest or D_obs will be list of arrays with shape 
+        [ array(Ndict0, n_wavelengths), array(Ndict1, n_wavelengths), ... ]
+        alpha now defines the central regularization parameter for each dictionary in the bank. 
+        In this case, Ndict or Ndict_obs need to be array too with the same length, for example: Ndict = np.array([Ndict0, Ndict1, ...])
+        The length will be saved as self.nbank
 
         A, B matrices or list are for training; it will not be used for fitting.
+
         lamb_obs is not actually required to generate a spec dictionary instance; it is just so that it is easier to retrieve 
         this information later. If using D_obs, lamb_obs_size need to be specified.
 
@@ -53,42 +62,45 @@ class SpecDictionary:
             Wavelength grid for observed spectra; it isn't actually required to initialize a SpecDictionary, 
             and is just convenience for retrieving this information for later
         lamb_obs_size : int, default=306
-            Number of lamb_obs grid point; it is only required if using D_obs. If lamb_obs is provided, this will be determined from lamb_obs
+            Number of lamb_obs grid point; it is only required if using D_obs. If lamb_obs is provided, this will be determined from lamb_obs instead
         lamb_rest_start : float, default=0.2
             If not supplying lamb_rest, generate a uniform lamb_rest from lamb_rest_start in micron
         lamb_rest_end : float, default=5.5
-            If not supplying lamb_rest, generate a uniform lamb_rest ending at lamb_rest_start in micron
+            If not supplying lamb_rest, generate a uniform lamb_rest ending at lamb_rest_end in micron
         lamb_rest_step : float, default=0.002
             If not supplying lamb_rest, generate a uniform lamb_rest with lamb_rest_step increments
         initialize_seed : int
             initialization seed for noise SpecDictionary if not readidng from file
         Ndict : int or np.ndarray of shape (nbank, )
-            Number of rest-frame dictionaries to initialize or keep. 
-            If not reading from file, this will be used to initialize SpecDictionary. 
-            If reading from file or supplying D_Rest, this will override the original number of dictionary; if Ndict > Ndict_file,
-            additional noise SpecDictionary will be generated; if Ndict < Ndict_file, the last few dictionaries from file will be dropped.
+            Number of rest-frame dictionaries to initialize
+            If not reading from file, this will be used to initialize SpecDictionary. Cannot be supplied together with D_rest or dictfile
             If supplying Ndict as an array, SpecDictionary instance will be a dicitonary bank; self.D_rest will be a list of arrays of shape
             [ (Ndict_i,) for i in nbank ]
         Ndict_obs : int or np.ndarray of shape (nbank, )
-            Number of obs-frame dictionaries to initialize or keep. It has the same operating logic as above
+            Number of obs-frame dictionaries to initialize or keep. It has the same operating logic as above. Cannot be supplied together with D_obs or dictfile
         alpha : float or np.ndarray of shape (nbank, )
             The alpha value associated with the SpecDictionary. For single spec dictionary, this will not be used;
             for spec dictionary bank, alpha has to be array of shape (nbank, ) describing the central alpha value for each spec dictionary, 
             and is required for spec dictionary bank to work
         D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of np.ndarrays
-            Input D_rest to add to the SpecDictionary instance. Noted input Ndict will still modify this
+            Input D_rest to add to the SpecDictionary instance. Ndict will be calculated from this. Cannot be supplied with Ndict
         A_rest : np.ndarray of shape (n_dicts, n_dicts) or list of np.ndarrays
-            Cumulative trained matrix A of D_rest regarding coefficients, will be initialized to all zeros if not provided
+            Cumulative trained matrix A of D_rest regarding coefficients, has to be supplied with B_rest together
+            will be initialized to all zeros if both are not provided
         B_rest : np.ndarray of shape (n_wavelengths, n_dicts) or list of np.npdarray
-            Cumulative trained matrix B of D_rest regarding coefficients and past model & spectra offsets, 
-            will be initialized to all zeros if not provided
+            Cumulative trained matrix B of D_rest regarding coefficients and past model & spectra offsets, has to be supplied with A_rest together
+            will be initialized to all zeros if both are not provided
         D_obs : np.ndarray of shape (n_dicts_obs, n_filts) or list of np.ndarrays
-            Input D_obs to add to the SpecDictionary instance. Noted input Ndict_obs will still modify this
+            Input D_obs to add to the SpecDictionary instance. Ndict_obs will be calculated from this. Cannot be supplied with Ndict_obs
         A_obs : np.ndarray of shape (n_dicts_obs, n_dicts_obs) or list of np.ndarrays
-            Cumulative trained matrix A of D_obs regarding coefficients, will be initialized to all zeros if not provided
-        B_obs : np.ndarray of shape (n_filts, n_dicts_obs) or list of np.npdarray
-            Cumulative trained matrix B of D_obs regarding coefficients and past model & spectra offsets, 
+            Cumulative trained matrix A of D_obs regarding coefficients, has to be supplied with B_obs together
             will be initialized to all zeros if not provided
+        B_obs : np.ndarray of shape (n_filts, n_dicts_obs) or list of np.npdarray
+            Cumulative trained matrix B of D_obs regarding coefficients and past model & spectra offsets, has to be supplied with A_obs together
+            will be initialized to all zeros if not provided
+        normalize_supplied_dicts : bool, default=True
+            If supplying D_rest/D_obs during initialization, whether to normalize it again to L2-norm=1 when A/B are not supplied.
+            Templateds read from file will not be normalized
 
         Attributes
         ----------
@@ -98,7 +110,7 @@ class SpecDictionary:
             obs-frame wavelength grid (i.e. filter grid) in micron
         lamb_obs_size : int
             Length of obs-frame wavelength grid, i.e. n_filters
-        Nidct : int or ndarray
+        Ndict : int or ndarray
             Number of rest frame templates in spec dictionary or dictionary bank
         Ndict_obs : int or ndarray
             Number of observed-frame templates in spec dictionary or dictionary bank
@@ -115,6 +127,11 @@ class SpecDictionary:
         D_allz : ndarray or list
             Full dictionaries shifted across a given zgrid to the observed frame wavelength grid.
             This will be None until being constructed
+        t_current : int or ndarray
+            Total steps trained on this specdictionary set
+        update_counts_rest : ndarray, list or None
+            Cumulative direct training contribution counts for each rest-frame template wavelength element. Has the same shape and bank structure as D_rest when available.
+            None indicates that update counts have not been recorded. Bank members may contain None
         _use_bank : bool
             Whether this SpecDictionary instance is single spec dictionary or spec dictionary bank
         _D_allz_convolved :
@@ -122,12 +139,10 @@ class SpecDictionary:
             
         Methods
         -------
-        read_dict : read from file to construct SpecDictionary instance
-        initialize_dict : initialize D_rest and D_obs from noise
-        add_dict: add existing D_rest and D_obs to the already constructed instance and modify Ndict, Ndict_obs
-        modify_Ndict : Changing the existed instance Ndict/Ndict_obs
+        expand : Return a new SpecDictionary instance with additional noise templates
         make_D_thisz : Shift D_rest to a specified redshift z
         make_D_allz : Shift D_rest to all redshifts in a given zgrid
+        save : save SpecDictionary instance and training information to HDF5 file
         
         '''
 
@@ -150,6 +165,7 @@ class SpecDictionary:
         self.nbank = None
         self._use_bank = False
         self.t_current = 0
+        self.update_counts_rest = None
 
         # --------------------------------------------------
         # Read dictionary from file
@@ -157,19 +173,24 @@ class SpecDictionary:
 
         if dictfile is not None:
 
-            self.read_dict(dictfile)
-            self.modify_Ndict(
-                Ndict=Ndict,
-                Ndict_obs=Ndict_obs,
-                initialize_seed=initialize_seed,
-            )
+            if any(
+                value is not None
+                for value in (
+                    Ndict, Ndict_obs,
+                    D_rest, A_rest, B_rest,
+                    D_obs, A_obs, B_obs,
+                    alpha,
+                )
+            ):
+                raise ValueError("Cannot supply dictionary initialization parameters together with dictfile.")
+            self._read_dict(dictfile)
 
         # --------------------------------------------------
         # Initialize dictionary from inputs
         # --------------------------------------------------
 
         else:
-            self.initialize_dict(
+            self._initialize_dict(
                 alpha=alpha,
                 Ndict=Ndict,
                 Ndict_obs=Ndict_obs,
@@ -185,10 +206,11 @@ class SpecDictionary:
                 D_obs=D_obs,
                 A_obs=A_obs,
                 B_obs=B_obs,
+                normalize_supplied_dicts=normalize_supplied_dicts,
             )
 
     
-    def read_dict(self, dictfile):
+    def _read_dict(self, dictfile):
         '''
         Read from npz or h5 file to construct SpecDictionary instance. This method has no returns.
 
@@ -198,6 +220,10 @@ class SpecDictionary:
             File name to read from, has to be .npz or .h5 file
         '''
         dictfile = Path(dictfile)
+
+        t_current_file = None
+        update_counts_rest_file = None
+
         # if dictfile is a npz file
         if dictfile.suffix.lower() == '.npz':
             with np.load(dictfile) as dicts:
@@ -219,11 +245,8 @@ class SpecDictionary:
                 if 'D_rest' in keys and dicts['D_rest'] is not None:
                     self.D_rest = dicts['D_rest']
                     # self.Ndict = self.D_rest.shape[0]
-                    try:
-                        self.A_rest = dicts['A_rest']
-                        self.B_rest = dicts['B_rest']
-                    except:
-                        self.A_rest, self.B_rest = _initialize_AB(self.D_rest)
+                    self.A_rest = dicts['A_rest'] if 'A_rest' in keys else None
+                    self.B_rest = dicts['B_rest'] if 'B_rest' in keys else None
                 # if D_rest not present in npz file or is None, initialize relevant variables to None
                 else:
                     self.D_rest = None
@@ -237,11 +260,8 @@ class SpecDictionary:
                     # self.Ndict_obs = self.D_obs.shape[0]
                     self.lamb_obs_size = self.D_obs.shape[1]
                     # further determine if A_obs and B_obs exist
-                    try:
-                        self.A_obs = dicts['A_obs']
-                        self.B_obs = dicts['B_obs']
-                    except:
-                        self.A_obs, self.B_obs = _initialize_AB(self.D_obs)
+                    self.A_obs = dicts['A_obs'] if 'A_obs' in keys else None
+                    self.B_obs = dicts['B_obs'] if 'B_obs' in keys else None
                 else:
                     self.D_obs = None
                     self.Ndict_obs = 0
@@ -269,15 +289,20 @@ class SpecDictionary:
 
                 t_current_file = (f['t_current'][()] if 't_current' in f else None)
 
+                # Read rest-frame update counts
+                if "update_counts_rest" in f:
+                    update_counts_rest_file = f["update_counts_rest"][:]
+
+                elif "update_counts_rest_bank" in f:
+                    group = f["update_counts_rest_bank"]
+                    update_counts_rest_file = {key: group[key][:] for key in group}
+
                 # load D_rest info
                 if 'D_rest' in f and f['D_rest'][()] is not None:
                     self.D_rest = f['D_rest'][()]
                     # self.Ndict = self.D_rest.shape[0]
-                    try:
-                        self.A_rest = f['A_rest'][()]
-                        self.B_rest = f['B_rest'][()]
-                    except:
-                        self.A_rest, self.B_rest = _initialize_AB(self.D_rest)
+                    self.A_rest = f['A_rest'][()] if 'A_rest' in f else None
+                    self.B_rest = f['B_rest'][()] if 'B_rest' in f else None
 
                 # if the h5 file was saved with D_rest_bank
                 elif 'D_rest_bank' in f:
@@ -289,13 +314,16 @@ class SpecDictionary:
                     self.D_rest = [D_rest_bank[f"D_rest_{i}"][:] for i in range(nbank_rest)]
                     # self.Ndict = np.array([D.shape[0] for D in self.D_rest], dtype=int)
 
-                    if 'A_rest_bank' in f and 'B_rest_bank' in f:
+                    self.A_rest = None
+                    self.B_rest = None
+
+                    if 'A_rest_bank' in f:
                         A_rest_bank = f['A_rest_bank']
-                        B_rest_bank = f['B_rest_bank']
                         self.A_rest = [A_rest_bank[f"A_rest_{i}"][:] for i in range(nbank_rest)]
+                    if 'B_rest_bank' in f:
+                        B_rest_bank = f['B_rest_bank']
                         self.B_rest = [B_rest_bank[f"B_rest_{i}"][:] for i in range(nbank_rest)]
-                    else:
-                        self.A_rest, self.B_rest = _initialize_AB(self.D_rest)
+
                 else:
                     self.D_rest = None
                     self.Ndict = 0
@@ -307,11 +335,8 @@ class SpecDictionary:
                     self.D_obs = f['D_obs'][()]
                     self.lamb_obs_size = _get_nwav(self.D_obs)
                     # self.Ndict_obs = self.D_obs.shape[0]
-                    try:
-                        self.A_obs = f['A_obs'][()]
-                        self.B_obs = f['B_obs'][()]
-                    except:
-                        self.A_obs, self.B_obs = _initialize_AB(self.D_obs)
+                    self.A_obs = f['A_obs'][()] if 'A_obs' in f else None
+                    self.B_obs = f['B_obs'][()] if 'B_obs' in f else None
 
                 # if the h5 file was saved with D_obs_bank
                 elif 'D_obs_bank' in f:
@@ -324,13 +349,15 @@ class SpecDictionary:
                     self.lamb_obs_size = _get_nwav(self.D_obs)
                     # self.Ndict_obs = np.array([D.shape[0] for D in self.D_obs], dtype=int)
 
-                    if 'A_obs_bank' in f and 'B_obs_bank' in f:
+                    self.A_obs = None
+                    self.B_obs = None
+
+                    if 'A_obs_bank' in f:
                         A_obs_bank = f['A_obs_bank']
-                        B_obs_bank = f['B_obs_bank']
                         self.A_obs = [A_obs_bank[f"A_obs_{i}"][:] for i in range(nbank_obs)]
+                    if 'B_obs_bank' in f:
+                        B_obs_bank = f['B_obs_bank']
                         self.B_obs = [B_obs_bank[f"B_obs_{i}"][:] for i in range(nbank_obs)]
-                    else:
-                        self.A_obs, self.B_obs = _initialize_AB(self.D_obs)
                 else:
                     self.D_obs = None
                     self.Ndict_obs = 0
@@ -341,6 +368,8 @@ class SpecDictionary:
 
         # Determine bank configuration from loaded data
         self._configure_bank(alpha=self.alpha, D_rest=self.D_rest, D_obs=self.D_obs)
+        self.A_rest, self.B_rest = _initialize_AB(self.D_rest, self.A_rest, self.B_rest)
+        self.A_obs, self.B_obs = _initialize_AB(self.D_obs, self.A_obs, self.B_obs)
 
         if t_current_file is None:
             self.t_current = (np.zeros(self.nbank, dtype=int) if self._use_bank else 0)
@@ -367,12 +396,27 @@ class SpecDictionary:
         self.Ndict = _get_Ndict(self.D_rest)
         self.Ndict_obs = _get_Ndict(self.D_obs)
 
+        # Restore rest-frame update counts
+        if update_counts_rest_file is None:
+            self.update_counts_rest = None
+
+        elif self._use_bank:
+            if not isinstance(update_counts_rest_file, dict):
+                raise ValueError("Expected update_counts_rest_bank for dictionary bank")
+            self.update_counts_rest = [update_counts_rest_file.get(f"update_counts_rest_{i}") for i in range(self.nbank)]
+        else:
+            if not isinstance(update_counts_rest_file, np.ndarray):
+                raise ValueError("Expected update_counts_rest for single dictionary")
+            self.update_counts_rest = update_counts_rest_file
+
+        _validate_update_counts(self.update_counts_rest, self.D_rest)
+
         # Clear previously cached redshifted dictionaries
         self.D_allz = None
         self._D_allz_convolved = False
 
 
-    def initialize_dict(
+    def _initialize_dict(
             self,
             alpha=None,
             Ndict=None,
@@ -389,50 +433,40 @@ class SpecDictionary:
             D_obs=None,
             A_obs=None,
             B_obs=None,
+            normalize_supplied_dicts=True,
     ):
-        '''
-        Initialize SpecDictionary instance from noise using input settings. This method has no returns.
-        Noted that Ndict and Ndict_obs has the highest priority; it will be used to modify
-        D_rest/D_obs if they are also provided. If only Ndict/Ndict_obs are provided, noise will
-        be generated for D_rest/D_obs.
+        """
+        Initialize the SpecDictionary instance from supplied
+        templates or newly generated noise templates.
 
-        Parameters
-        ----------
-        alpha : float or np.ndarray of shape (nbank, )
-            alpha value to be associated with created SpecDictionary. For single spec dictionary this doesn't matter;
-            For spec dictionary bank this will be the center alpha for each spec dictionary
-        Ndict : int or np.ndarray of shape (nbank, )
-            Number of rest frame templates to be initialized; if int, create a single spec dictionary;
-            when np array is supplied a list of D_rest will be created
-        Ndict_obs : int or np.ndarray of shape (nbank, )
-            Number of obs-frame templates to be initialized, it has to be consistent with alpha and Ndict
-        lamb_rest : np.ndarray of shape (n_wavelengths, )
-            rest frame wavelength grid in micron. If not supplied, lamb_rest_start/end/step will be used to generate lamb_rest
-        lamb_obs_size : int, default=306
-            Number of lamb_obs grid point; it is only required if using D_obs. If lamb_obs is provided, this will be determined from lamb_obs
-        lamb_rest_start : float, default=0.2
-            If not supplying lamb_rest, generate a uniform lamb_rest from lamb_rest_start in micron
-        lamb_rest_end : float, default=5.5
-            If not supplying lamb_rest, generate a uniform lamb_rest ending at lamb_rest_start in micron
-        lamb_rest_step : float, default=0.002
-            If not supplying lamb_rest, generate a uniform lamb_rest with lamb_rest_step increments
-        initialize_seed : int
-            initialization seed for noise spec dictionary
-        D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
-            If provided, fill these to the first n_dicts of the initialized spec dictionary.
-            If Ndict > len(D_rest), additional templates will be initialized from noise;
-            if Ndict < len(D_rest), templates more than Ndict will be cut
-        A_rest : np.ndarray of shape (n_dict, n_dict) or list of array
-            Trained matrix A for D_rest if D_rest is provided. This is optional and only needed if 
-            you want warm start of further training from some existing dictionaries.
-        B_rest : np.ndarray of shape (n_wavelengths, n_dict) or list of array
-            Trained matrix B for D_rest if D_rest is provided. This is optional and only needed if 
-            you want warm start of further training from some existing dictionaries.
-        D_obs : np.ndarray of shape (n_dict_obs, n_filts) or list of array
-            If provided, fill these to the first n_dict_obs of D_obs
-        A_obs : np.ndarray of shape (n_dict_obs, n_dict_obs) or list of array
-        B_obs : np.ndarray of shape (n_filts, n_dict_obs)        
-        '''
+        Validate mutually exclusive initialization inputs,
+        wavelength dimensions, dictionary bank configuration,
+        and corresponding A/B matrices.
+
+        For each frame, either D or its template count may be
+        supplied, but not both. A and B must be supplied together
+        and require the corresponding D.
+
+        Initialize training metadata and clear cached
+        redshifted templates.
+
+        See SpecDictionary for parameter descriptions.
+        """
+
+        # --------------------------------------------------
+        # Validate initialization inputs
+        # --------------------------------------------------
+
+        for frame, N, D, A, B in (
+            ("rest", Ndict, D_rest, A_rest, B_rest),
+            ("obs", Ndict_obs, D_obs, A_obs, B_obs),
+        ):
+            if D is not None and N is not None:
+                raise ValueError(f"Specify either D_{frame} or its template count, not both.")
+            if D is None and (A is not None or B is not None):
+                raise ValueError(f"A_{frame}/B_{frame} require D_{frame}.")
+            if (A is None) != (B is None):
+                raise ValueError(f"A_{frame} and B_{frame} must be supplied together.")
 
         # --------------------------------------------------
         # Rest-frame wavelength grid
@@ -477,14 +511,44 @@ class SpecDictionary:
         )
 
         # --------------------------------------------------
-        # Initialize supplied dictionaries
+        # Initialize rest-frame templates
+        # --------------------------------------------------
+
+        if D_rest is None:
+            D_rest = _initialize_Ds(
+                Ndict,
+                lamb=self.lamb_rest,
+                use_bank=self._use_bank,
+                initialize_seed=initialize_seed,
+            )
+
+        elif normalize_supplied_dicts and A_rest is None:
+            D_rest = _normalize_dicts(D_rest)
+
+        # --------------------------------------------------
+        # Initialize observed-frame templates
+        # --------------------------------------------------
+
+        if D_obs is None:
+            D_obs = _initialize_Ds(
+                Ndict_obs,
+                lamb=np.zeros(self.lamb_obs_size),
+                use_bank=self._use_bank,
+                initialize_seed=initialize_seed,
+            )
+
+        elif normalize_supplied_dicts and A_obs is None:
+            D_obs = _normalize_dicts(D_obs)
+
+        # --------------------------------------------------
+        # Assign templates and training matrices
         # --------------------------------------------------
 
         self.D_rest = D_rest
         self.D_obs = D_obs
 
         self.A_rest, self.B_rest = _initialize_AB(D_rest, A_rest, B_rest)
-        self.A_obs, self.B_obs = _initialize_AB(D_obs, A_obs, B_obs,)
+        self.A_obs, self.B_obs = _initialize_AB(D_obs, A_obs, B_obs)
 
         self.Ndict = _get_Ndict(self.D_rest)
         self.Ndict_obs = _get_Ndict(self.D_obs)
@@ -495,149 +559,90 @@ class SpecDictionary:
 
         # initialize t_current to 0 or array of 0
         self.t_current = (np.zeros(self.nbank, dtype=int) if self._use_bank else 0)
-        # --------------------------------------------------
-        # Resize or initialize according to requested Ndict
-        # --------------------------------------------------
+        self.update_counts_rest = None
 
-        self.modify_Ndict(
-            Ndict=Ndict,
-            Ndict_obs=Ndict_obs,
-            initialize_seed=initialize_seed,
+    def expand(
+            self,
+            Ndict_add=0,
+            Ndict_obs_add=0,
+            initialize_seed=None,
+    ):
+        """
+        Return a new SpecDictionary instance with additional noise templates.
+        Existing templates, A/B matrices, update counts and t_current are preserved. New entries in A/B matrices and existing update-count 
+        arrays are initialized to zero. The training-step counter is preserved.
+        Cached redshifted templates and previous template change rates are cleared in the returned instance.
+
+        Parameters
+        ----------
+        Ndict_add : int or ndarray, default=0
+            Number of additional rest-frame templates.
+            In bank mode, a scalar applies to every member, while an array specifies individual member counts.
+            If the frame is currently absent, all bank members must receive positive counts to introduce that frame.
+        Ndict_obs_add : int or ndarray, default=0
+            Number of additional observed-frame templates. Follows the same rules as Ndict_add
+        initialize_seed : int or None, default=None
+            Random seed for the additional noise templates.
+
+        Returns
+        -------
+        SpecDictionary
+            Expanded dictionary instance. The original instance is not modified.
+        """
+
+        # Copy the instance without copying cached D_allz
+        memo = {}
+
+        if self.D_allz is not None:
+            memo[id(self.D_allz)] = None
+
+        out = copy.deepcopy(self, memo)
+
+        # Independent random draws within this expansion
+        rng = np.random.default_rng(initialize_seed)
+
+        # Expand rest-frame templates
+        out.D_rest, out.A_rest, out.B_rest = _expand_dicts(
+            out.D_rest,
+            out.A_rest,
+            out.B_rest,
+            Ndict_add,
+            lamb=out.lamb_rest,
+            use_bank=out._use_bank,
+            nbank=out.nbank,
+            initialize_seed=rng,
         )
 
+        # Expand observed-frame templates
+        out.D_obs, out.A_obs, out.B_obs = _expand_dicts(
+            out.D_obs,
+            out.A_obs,
+            out.B_obs,
+            Ndict_obs_add,
+            lamb=np.zeros(out.lamb_obs_size),
+            use_bank=out._use_bank,
+            nbank=out.nbank,
+            initialize_seed=rng,
+        )
 
-    def add_dict(
-            self,
-            lamb_rest=None,
-            D_rest=None,
-            D_obs=None,
-    ):
-        """
-        Add templates to the existing instance. This method will add D_rest/D_obs to the instance, and modify Ndict/Ndict_obs.
-        This method has no returns.
-        
-        Parameters
-        ----------
-        lamb_rest : np.ndarray of shape (n_wavelengths)
-            Input wavelength grid for rest frame templates in micron.
-            This is only required if originally the instance has no D_rest and lamb_rest and are adding D_rest
-        D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
-            Additional D_rest to be added, can be single spec dictionary or dictionary bank (a list).
-            Need to be consistent with existing instance; if instance has spec dictionary bank, this also has to be a list
-        D_obs : np.ndarray of shape (n_dicts_obs, n_wavelengths) or list of array
-            Additional D_obs to be added.
-            Need to be consistent with existing instance; if instance has spec dictionary bank, this also has to be a list
-        """
+        # Update template counts
+        out.Ndict = _get_Ndict(out.D_rest)
+        out.Ndict_obs = _get_Ndict(out.D_obs)
 
-        # --------------------------------------------------
-        # Validate rest-frame wavelength grid
-        # --------------------------------------------------
+        # Expand rest-frame update counts
+        out.update_counts_rest = _expand_update_counts(
+            out.update_counts_rest,
+            out.D_rest,
+        )
 
-        if D_rest is not None:
-            if self.lamb_rest is None:
-                if lamb_rest is None:
-                    raise ValueError("lamb_rest is required")
-                self.lamb_rest = lamb_rest
-            if _get_nwav(D_rest) != len(self.lamb_rest):
-                raise ValueError("D_rest does not match lamb_rest")
+        # Invalidate cached information
+        out.D_allz = None
+        out._D_allz_convolved = False
 
-        # --------------------------------------------------
-        # Validate observed-frame wavelength dimension
-        # --------------------------------------------------
+        if hasattr(out, "D_change_rates"):
+            out.D_change_rates = None
 
-        if D_obs is not None:
-            nwav_obs = _get_nwav(D_obs)
-            if self.D_obs is None and self.lamb_obs is None:
-                self.lamb_obs_size = nwav_obs
-            elif nwav_obs != self.lamb_obs_size:
-                raise ValueError("D_obs does not match lamb_obs_size")
-
-        # --------------------------------------------------
-        # Append rest-frame templates
-        # --------------------------------------------------
-
-        if D_rest is not None:
-            self.D_rest, self.A_rest, self.B_rest = _append_dicts(
-                self.D_rest,
-                self.A_rest,
-                self.B_rest,
-                D_rest,
-                use_bank=self._use_bank,
-                nbank=self.nbank,
-            )
-
-            self.Ndict = _get_Ndict(self.D_rest)
-            self.D_allz = None
-            self._D_allz_convolved = False
-
-        # --------------------------------------------------
-        # Append observed-frame templates
-        # --------------------------------------------------
-
-        if D_obs is not None:
-            self.D_obs, self.A_obs, self.B_obs = _append_dicts(
-                self.D_obs,
-                self.A_obs,
-                self.B_obs,
-                D_obs,
-                use_bank=self._use_bank,
-                nbank=self.nbank,
-            )
-            self.Ndict_obs = _get_Ndict(self.D_obs)
-
-
-    def modify_Ndict(
-            self,
-            Ndict=None,
-            Ndict_obs=None,
-            initialize_seed=42,
-    ):
-        """
-        Modify the number of templates in existing instance. This method has no returns.
-        Parameters
-        ----------
-        Ndict : int or np.ndarray of shape (nbank, )
-            New target number of rest frame templates. Has to be consistent with existing instance;
-            if instance is a spec dictionary bank, this has to be an array.
-            If Ndict > current number of templates, additional noise templates will be generated; this will also add A_rest and B_rest dimensions.
-            If Ndict < current number of templates, D_rest, A_rest, B_rest will be capped to Ndict
-        Ndict_obs : int or np.ndarray of shape (nbank, )
-            New target number of obs-frame templates
-        initialize_seed : int, default=42
-            If this function is used to initialize specdictionary, use this as the random seed
-        """
-
-        if Ndict is not None:
-
-            self.D_rest, self.A_rest, self.B_rest = _resize_dicts(
-                self.D_rest,
-                self.A_rest,
-                self.B_rest,
-                Ndict,
-                lamb=self.lamb_rest,
-                use_bank=self._use_bank,
-                nbank=self.nbank,
-                initialize_seed=initialize_seed,
-            )
-            self.Ndict = _get_Ndict(self.D_rest)
-
-            # Previously redshifted templates are no longer valid
-            self.D_allz = None
-            self._D_allz_convolved = False
-
-        if Ndict_obs is not None:
-
-            self.D_obs, self.A_obs, self.B_obs = _resize_dicts(
-                self.D_obs,
-                self.A_obs,
-                self.B_obs,
-                Ndict_obs,
-                lamb=np.zeros(self.lamb_obs_size),
-                use_bank=self._use_bank,
-                nbank=self.nbank,
-                initialize_seed=initialize_seed,
-            )
-            self.Ndict_obs = _get_Ndict(self.D_obs)
+        return out
 
 
     def make_D_thisz(self, z, lamb_obs, filters=None, conv=False):
@@ -706,6 +711,14 @@ class SpecDictionary:
         return D_allz
 
     def save(self, path='.', filename='specdictionary.h5'):
+        '''
+        Parameters
+        ----------
+        path : str, default='.'
+            Path to save the file
+        filename : str, default='specdictionary.h5'
+            filename to be saved
+        '''
         save_dicts(self, path, filename)
 
 
@@ -805,197 +818,178 @@ class SpecDictionary:
 # SpecDictionary private helper functions
 # ============================================================================
 
-
-def _append_dict(D, A, B, D_add):
+def _initialize_Ds(
+        Ndict,
+        lamb,
+        use_bank=False,
+        initialize_seed=42,
+):
     """
-    Append templates to a single dictionary.
+    Initialize noise templates for a single dictionary
+    or a dictionary bank.
+
+    Template counts must already have been validated.
+    """
+    if Ndict is None:
+        return None
+
+    if np.all(np.asarray(Ndict) == 0):
+        return None
+
+    if not use_bank:
+        return initialize_D(Ndict, lamb_rest=lamb, initialize_seed=initialize_seed,)
+
+    return [initialize_D(Ni, lamb_rest=lamb, initialize_seed=initialize_seed,) for Ni in Ndict]
+
+
+def _expand_dicts(
+        D,
+        A,
+        B,
+        Ndict_add,
+        lamb,
+        use_bank=False,
+        nbank=None,
+        initialize_seed=None,
+):
+    """
+    Append newly generated noise templates to a single dictionary or dictionary bank.
+    Existing D/A/B values are preserved.
     """
 
-    if D_add is None:
+    # --------------------------------------------------
+    # Dictionary bank
+    # --------------------------------------------------
+
+    if use_bank:
+
+        # A scalar adds the same number to every member
+        if isinstance(Ndict_add, (int, np.integer)):
+            Ndict_add = np.full(nbank, Ndict_add, dtype=int)
+
+        if not isinstance(Ndict_add, np.ndarray):
+            raise ValueError("Ndict_add must be an integer or ndarray")
+        if Ndict_add.shape != (nbank,):
+            raise ValueError("Ndict_add must have shape (nbank,)")
+        if not np.issubdtype(Ndict_add.dtype, np.integer):
+            raise ValueError("Ndict_add must contain integers")
+        if np.any(Ndict_add < 0):
+            raise ValueError("Ndict_add must be nonnegative")
+
+        if np.all(Ndict_add == 0):
+            return D, A, B
+
+        # Initialize a previously absent frame
+        if D is None:
+            if np.any(Ndict_add == 0):
+                raise ValueError(
+                    "Cannot create a dictionary frame with empty bank members")
+
+            D = [None] * nbank
+            A = [None] * nbank
+            B = [None] * nbank
+
+        Dnew, Anew, Bnew = [], [], []
+
+        for Di, Ai, Bi, Ni in zip(D, A, B, Ndict_add):
+
+            Di, Ai, Bi = _expand_dicts(
+                Di,
+                Ai,
+                Bi,
+                Ni,
+                lamb=lamb,
+                use_bank=False,
+                initialize_seed=initialize_seed,
+            )
+
+            Dnew.append(Di)
+            Anew.append(Ai)
+            Bnew.append(Bi)
+
+        return Dnew, Anew, Bnew
+
+    # --------------------------------------------------
+    # Single dictionary
+    # --------------------------------------------------
+
+    if not isinstance(Ndict_add, (int, np.integer)):
+        raise ValueError("Ndict_add must be an integer")
+    if Ndict_add < 0:
+        raise ValueError("Ndict_add must be nonnegative")
+
+    if Ndict_add == 0:
         return D, A, B
 
+    # Generate new unit-norm noise templates
+    D_add = initialize_D(
+        Ndict_add,
+        lamb_rest=lamb,
+        initialize_seed=initialize_seed,
+    )
+
+    # Previously absent frame
     if D is None:
         A, B = _initialize_AB(D_add)
         return D_add, A, B
 
-    if D.shape[1] != D_add.shape[1]:
-        raise ValueError("Wavelength dimensions do not match")
-
-    Ndict_add = D_add.shape[0]
-
+    # Append to existing templates
     D = np.vstack([D, D_add])
     A, B = _expand_AB(A, B, Ndict_add)
 
     return D, A, B
 
 
-def _append_dicts(
-        D,
-        A,
-        B,
-        D_add,
-        use_bank=False,
-        nbank=None,
-):
-    """
-    Append templates to a single dictionary or bank.
-    """
-
-    if D_add is None:
-        return D, A, B
-    # A newly created frame must not contain empty dictionaries
-    if D is None:
-        if np.any(np.asarray(_get_Ndict(D_add)) == 0):
-            raise ValueError("Cannot initialize a dictionary with empty members")
-        
-    # Single dictionary
-    if not use_bank:
-        if not isinstance(D_add, np.ndarray):
-            raise ValueError("D_add must be an ndarray")
-        return _append_dict(D, A, B, D_add)
-    
-    # Dictionary bank
-    if not isinstance(D_add, list):
-        raise ValueError("D_add must be a list for a dictionary bank")
-    if len(D_add) != nbank:
-        raise ValueError("D_add length does not match nbank")
-
-    if D is None:
-        D = [None] * nbank
-        A = [None] * nbank
-        B = [None] * nbank
-
-    Dnew, Anew, Bnew = [], [], []
-    for i in range(nbank):
-        Di, Ai, Bi = _append_dict(D[i], A[i], B[i], D_add[i])
-        Dnew.append(Di)
-        Anew.append(Ai)
-        Bnew.append(Bi)
-
-    return Dnew, Anew, Bnew
-
-def _resize_dict(
-        D,
-        A,
-        B,
-        Ndict,
-        lamb,
-        initialize_seed=42,
-):
-    """
-    Resize a single dictionary and its A/B matrices.
-    """
-
-    if Ndict == 0:
-        return None, None, None
-
-    Ndict_old = 0 if D is None else D.shape[0]
-
-    # Truncate existing dictionary
-    if Ndict <= Ndict_old:
-        return (D[:Ndict], A[:Ndict, :Ndict], B[:, :Ndict],)
-
-    # Generate additional noise templates
-    D_add = initialize_dicts(
-        Ndict - Ndict_old,
-        lamb_rest=lamb,
-        initialize_seed=initialize_seed,
-    )
-
-    # Append new templates
-    return _append_dict(D, A, B, D_add)
-
-def _resize_dicts(
-        D,
-        A,
-        B,
-        Ndict,
-        lamb,
-        use_bank=False,
-        nbank=None,
-        initialize_seed=42,
-):
-    """
-    Resize a single dictionary or a dictionary bank.
-    """
-
-    if Ndict is None:
-        return D, A, B
-
-    # Allow scalar zero to remove an entire frame,
-    # regardless of whether bank mode is used.
-    if isinstance(Ndict, (int, np.integer)) and Ndict == 0:
-        return None, None, None
-
-    # Single dictionary
-    if not use_bank:
-
-        if not isinstance(Ndict, (int, np.integer)):
-            raise ValueError("Ndict must be an integer")
-        if Ndict < 0:
-            raise ValueError("Ndict must be nonnegative")
-        return _resize_dict(
-            D, A, B, Ndict, lamb,
-            initialize_seed=initialize_seed,
-        )
-
-    # Dictionary bank
-    if not isinstance(Ndict, np.ndarray):
-        raise ValueError("Ndict must be an array for a bank")
-    if Ndict.shape != (nbank,):
-        raise ValueError("Ndict must have shape (nbank,)")
-    if not np.issubdtype(Ndict.dtype, np.integer):
-        raise ValueError("Ndict must contain integers")
-    if np.any(Ndict < 0):
-        raise ValueError("Ndict must be nonnegative")
-    if np.all(Ndict == 0):
-        return None, None, None
-    if np.any(Ndict == 0):
-        raise ValueError("Mixed zero and positive template counts are not supported")
-
-    if D is None:
-        D = [None] * nbank
-        A = [None] * nbank
-        B = [None] * nbank
-
-    Dnew, Anew, Bnew = [], [], []
-
-    for i in range(nbank):
-
-        Di, Ai, Bi = _resize_dict(
-            D[i], A[i], B[i],
-            Ndict[i], lamb,
-            initialize_seed=initialize_seed,
-        )
-
-        Dnew.append(Di)
-        Anew.append(Ai)
-        Bnew.append(Bi)
-
-    return Dnew, Anew, Bnew
-
 def _initialize_AB(D, A=None, B=None):
-
+    """
+    Initialize or validate A/B matrices for a single
+    dictionary or dictionary bank.
+    """
     if D is None:
+        if A is not None or B is not None:
+            raise ValueError("A/B cannot exist without D")
         return None, None
-    
-    if A is not None and B is not None:
-        return A, B
+    if (A is None) != (B is None):
+        raise ValueError("A and B must be supplied together")
 
-    if isinstance(D, np.ndarray):
-        ndict, nwav = D.shape
+    # Dictionary bank
+    if isinstance(D, list):
+
+        if A is None:
+            A = [None] * len(D)
+            B = [None] * len(D)
+        else:
+            if not isinstance(A, list) or not isinstance(B, list):
+                raise ValueError("A and B must be lists in bank mode")
+            if len(A) != len(D) or len(B) != len(D):
+                raise ValueError("A/B bank size mismatch")
+
+        Anew, Bnew = [], []
+
+        for Di, Ai, Bi in zip(D, A, B):
+            Ai, Bi = _initialize_AB(Di, Ai, Bi)
+            Anew.append(Ai)
+            Bnew.append(Bi)
+        return Anew, Bnew
+
+    # Single dictionary
+    if not isinstance(D, np.ndarray) or D.ndim != 2:
+        raise ValueError("D must be a 2D ndarray")
+
+    ndict, nwav = D.shape
+
+    if A is None:
         A = np.zeros((ndict, ndict))
         B = np.zeros((nwav, ndict))
-
-    elif isinstance(D, list):
-        A, B = [], []
-        for Di in D:
-            ndict, nwav = Di.shape
-            A.append(np.zeros((ndict, ndict)))
-            B.append(np.zeros((nwav, ndict)))
     else:
-        raise TypeError("D must be an ndarray or list")
-
+        if not isinstance(A, np.ndarray):
+            raise ValueError("A must be an ndarray")
+        if not isinstance(B, np.ndarray):
+            raise ValueError("B must be an ndarray")
+        if A.shape != (ndict, ndict):
+            raise ValueError("A shape does not match D")
+        if B.shape != (nwav, ndict):
+            raise ValueError("B shape does not match D")
     return A, B
 
 def _expand_AB(A, B, Ndict_add):
@@ -1054,6 +1048,85 @@ def _get_nwav(D):
     raise TypeError("D must be None, ndarray or list")
 
 
+def _expand_update_counts(update_counts, D):
+    """
+    Expand cumulative update counts to match newly expanded rest-frame templates.
+    """
+    if update_counts is None:
+        return None
+
+    if D is None:
+        raise ValueError("Update counts exist without D_rest")
+
+    # Dictionary bank
+    if isinstance(D, list):
+
+        if not isinstance(update_counts, list):
+            raise ValueError("Expected a bank of update counts")
+        if len(update_counts) != len(D):
+            raise ValueError("Update counts bank size mismatch")
+
+        return [_expand_update_counts(counts_i, D_i) for counts_i, D_i in zip(update_counts, D)]
+
+    # Single dictionary
+    if update_counts.ndim != 2:
+        raise ValueError("Update counts must be a 2D array")
+    if update_counts.shape[1] != D.shape[1]:
+        raise ValueError("Update counts wavelength dimension mismatch")
+
+    Ndict_add = D.shape[0] - update_counts.shape[0]
+
+    if Ndict_add < 0:
+        raise ValueError("Expansion cannot reduce the template count")
+
+    if Ndict_add == 0:
+        return update_counts
+
+    return np.pad(
+        update_counts,
+        ((0, Ndict_add), (0, 0)),
+        mode="constant",
+        constant_values=0,
+    )
+
+
+def _validate_update_counts(update_counts, D):
+
+    if update_counts is None:
+        return
+    if D is None:
+        raise ValueError("Update counts exist without D_rest")
+    if isinstance(D, list):
+        if not isinstance(update_counts, list):
+            raise ValueError("Expected a bank of update counts")
+        if len(update_counts) != len(D):
+            raise ValueError("Update counts bank size mismatch")
+        for counts_i, D_i in zip(update_counts, D):
+            _validate_update_counts(counts_i, D_i)
+        return
+
+    if update_counts.shape != D.shape:
+        raise ValueError("Update counts shape does not match D_rest")
+    if not np.issubdtype(update_counts.dtype, np.integer):
+        raise ValueError("Update counts must contain integers")
+    if np.any(update_counts < 0):
+        raise ValueError("Update counts must be nonnegative")
+
+def _normalize_dicts(D):
+    """
+    Normalize each template to unit L2 norm.
+    Supports single dictionaries and dictionary banks.
+    """
+    if D is None:
+        return None
+
+    if isinstance(D, list):
+        return [_normalize_dicts(Di) for Di in D]
+
+    norms = np.linalg.norm(D, axis=1, keepdims=True)
+
+    return D / np.where(norms > 0, norms, 1.0)
+
 
 # ============================================================================
 # functions
@@ -1082,6 +1155,7 @@ def combine_SpecDictionary(
         Collated SpecDictionary bank instance
     '''
     nbank = len(dict_list)
+
     if all(dict_i.D_rest is not None for dict_i in dict_list):
         D_rest = [dict_list[i].D_rest for i in range(nbank)]
         if all(dict_i.A_rest is not None for dict_i in dict_list) and all(dict_i.B_rest is not None for dict_i in dict_list):
@@ -1117,22 +1191,28 @@ def combine_SpecDictionary(
         B_rest=B_rest,
         D_obs=D_obs,
         A_obs=A_obs,
-        B_obs=B_obs
+        B_obs=B_obs,
+        normalize_supplied_dicts=False
     )
     specdictionary_out.t_current = np.array([getattr(dict_i, "t_current", 0) for dict_i in dict_list], dtype=int)
+
+    if D_rest is not None:
+        counts = [getattr(dict_i, "update_counts_rest", None) for dict_i in dict_list]
+        specdictionary_out.update_counts_rest = (counts if any(c is not None for c in counts) else None)
 
     return specdictionary_out
 
 
 # Initialize spec dictionary
-def initialize_dicts(Ndict,
-                     templates_EAZY=None, 
-                     num_EAZY_as_dict=0, 
-                     lamb_rest=np.arange(0.2,5.5,0.002), 
-                     initialize_seed=42,
-                     ):
+def initialize_D(
+        Ndict,
+        templates_EAZY=None, 
+        num_EAZY_as_dict=0, 
+        lamb_rest=np.arange(0.2,5.5,0.002), 
+        initialize_seed=42,
+        ):
     """
-    Initialize a random noise spec dictionary of shape (n_dicts, n_wavelengths)
+    Initialize a random noise template array of shape (n_dicts, n_wavelengths)
     If Ndict = 0, this will return None
 
     Parameters
@@ -1143,9 +1223,9 @@ def initialize_dicts(Ndict,
         EAZY templates in f_nu
     num_EAZY_as_dict : int
         How many EAZY template to initialize with
-    lamb_rest : np.ndarray of shape (n_wavelengths), default np.arange(0.2, 5.0, 0.002)
+    lamb_rest : np.ndarray of shape (n_wavelengths), default np.arange(0.2, 5.5, 0.002)
         Wavelength grid of spec dictionary in micron
-    initialize_seed : int
+    initialize_seed : int, numpy generator or None
         the random seed to generate noise
         
     Return
@@ -1187,7 +1267,7 @@ def save_dicts(
 
     Parameters
     ----------
-    dictionary : SpecDictionary instance
+    specdictionary : SpecDictionary instance
         Input galaxy spectra specdictionary class instance
     path : str, default='.'
         Path to save the file
@@ -1195,6 +1275,7 @@ def save_dicts(
         Filename to save the specdictionary
     '''
     out_path = Path(path)
+    out_path.mkdir(parents=True, exist_ok=True)
     out_file = out_path / filename
 
     with h5py.File(out_file, "w") as h5:
@@ -1234,7 +1315,22 @@ def save_dicts(
                             data=value_i,
                         )
 
+        key = "update_counts_rest"
+        value = getattr(specdictionary, key, None)
 
+        if value is not None:
+            if not specdictionary._use_bank:
+                h5.create_dataset(key, data=value)
+
+            else:
+                group = h5.create_group(f"{key}_bank")
+
+                for i, value_i in enumerate(value):
+                    if value_i is not None:
+                        group.create_dataset(
+                            f"{key}_{i}",
+                            data=value_i,
+                        )
 
 # ====================================================================================
 # Utility functions to process D_rest/D_obs information

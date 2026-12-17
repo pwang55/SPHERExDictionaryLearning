@@ -37,15 +37,17 @@ SpherexDictionaryLearning/
 ├── notebooks/
 ├── tutorials/
 └── src/
-    └── dictlearn/
-        ├── __init__.py
-        ├── data.py
-        ├── specdictionary.py
-        ├── learning.py
-        ├── fitting.py
-        ├── utilities.py
-        ├── funcs.py
-        └── plotting.py
+│   └── dictlearn/
+│       ├── __init__.py
+│       ├── data.py
+│       ├── specdictionary.py
+│       ├── learning.py
+│       ├── fitting.py
+│       ├── utilities.py
+│       ├── funcs.py
+│       └── plotting.py
+└── scripts/
+    └── fit_tiles.py
 ```
 
 ## 3. Quick start
@@ -68,6 +70,7 @@ from dictlearn.specdictionary import SpecDictionary
 from dictlearn.learning import learn_dicts
 ```
 
+Check `tutorials/quickstart.ipynb` for a simple quickstart guide.
 
 ## 4. Modules and function reference
 
