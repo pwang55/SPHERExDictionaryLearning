@@ -17,7 +17,7 @@ def larslasso_zgrid(
         D_allz=None,
         D_obs=None,
         use_D_obs=True,
-        alpha_dict=None,
+        alpha_bank=None,
         zgrid=None,
         zspec=None,
         alpha=0.0,
@@ -65,7 +65,7 @@ def larslasso_zgrid(
         Observed-frame specdictionary or list of array
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     zgrid : np.ndarray of shape (n_z, )
@@ -153,13 +153,13 @@ def larslasso_zgrid(
 
     zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+    lamb_rest, D_rest, D_allz, D_obs, alpha_bank = _prepare_dicts(
         specdictionary=specdictionary,
         lamb_rest=lamb_rest,
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -180,7 +180,7 @@ def larslasso_zgrid(
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         lamb_rest=lamb_rest,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -308,7 +308,7 @@ def marginalize_zgrid(
         D_allz=None,
         D_obs=None,
         use_D_obs=True,
-        alpha_dict=None,
+        alpha_bank=None,
         zgrid=None,
         zspec=None,
         alpha=0.0,
@@ -354,7 +354,7 @@ def marginalize_zgrid(
         Observed-frame specdictionary or list of array
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     zgrid : np.ndarray of shape (n_z, )
@@ -434,13 +434,13 @@ def marginalize_zgrid(
 
     zgrid = _prepare_zgrid(zgrid, zmin, zmax, dz, scale_1plusz)
 
-    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+    lamb_rest, D_rest, D_allz, D_obs, alpha_bank = _prepare_dicts(
         specdictionary=specdictionary,
         lamb_rest=lamb_rest,
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -458,7 +458,7 @@ def marginalize_zgrid(
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         lamb_rest=lamb_rest,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -587,7 +587,7 @@ def fit_z(
         D_rest=None,
         D_obs=None,
         use_D_obs=True,
-        alpha_dict=None,
+        alpha_bank=None,
         path=True,
         alpha=0.0,
         alpha_sig=0.0,
@@ -622,7 +622,7 @@ def fit_z(
         Observed-frame specdictionary or list of array
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     path : bool, default=True
@@ -675,12 +675,12 @@ def fit_z(
         - 'alpha_path' (np.ndarray) : LARS-lasso alpha (activation dot product) path
     '''
 
-    lamb_rest, D_rest, _, D_obs, alpha_dict = _prepare_dicts(
+    lamb_rest, D_rest, _, D_obs, alpha_bank = _prepare_dicts(
         specdictionary=specdictionary,
         lamb_rest=lamb_rest,
         D_rest=D_rest,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
     )
 
@@ -689,7 +689,7 @@ def fit_z(
         err_obs,
         D_rest=D_rest,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs
     )
     idx_D = processed_dicts['idx_D']
@@ -936,7 +936,7 @@ def fit_cat_worker(
         D_allz=None,
         D_obs=None,
         use_D_obs=True,
-        alpha_dict=None,
+        alpha_bank=None,
         alpha=0.0,
         alpha_sig=0.0,
         fit_zgrid_kws=None,
@@ -975,7 +975,7 @@ def fit_cat_worker(
         Input SPHERExRefID to be passed to output files
     specdictionary : Galaxy spectra dictionary instance
         Spec dictionary or bank to fit galaxy with, from SpecDictionary Class. 
-        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_dict
+        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_bank
     lamb_rest : np.ndarray of shape (n_wavelengths, )
         Templates rest-frame wavelength grid in micron; only used if SpecDictionary instance is not provided
     D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
@@ -986,7 +986,7 @@ def fit_cat_worker(
         Input starting observed-frame specdictionary or specdictionary bank
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     alpha : float, default=0.0
@@ -1063,13 +1063,13 @@ def fit_cat_worker(
     marginalize_zgrid_kws = dict(marginalize_zgrid_kws or {})
     marginalize_zgrid_kws.setdefault('zoutput', 'zpeak')
 
-    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+    lamb_rest, D_rest, D_allz, D_obs, alpha_bank = _prepare_dicts(
         specdictionary=specdictionary,
         lamb_rest=lamb_rest,
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -1119,7 +1119,7 @@ def fit_cat_worker(
             D_allz=D_allz,
             D_obs=D_obs,
             use_D_obs=use_D_obs,
-            alpha_dict=alpha_dict,
+            alpha_bank=alpha_bank,
             alpha=alpha,
             alpha_sig=alpha_sig,
             zspec=zspec[i],
@@ -1173,7 +1173,7 @@ def fit_cat_Process(
         D_allz=None,
         D_obs=None,
         use_D_obs=True,
-        alpha_dict=None,
+        alpha_bank=None,
         zgrid=None,
         filters=None,
         conv=False,
@@ -1206,7 +1206,7 @@ def fit_cat_Process(
         How many threads to split data to for multiprocessing.Process
     specdictionary : Galaxy spectra dictionary instance
         Spec dictionary or bank to fit galaxy with, from SpecDictionary Class. 
-        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_dict
+        This will make the function ignore lamb_rest, D_rest/D_obs, alpha_bank
     lamb_rest : np.ndarray of shape (n_wavelengths, )
         Templates rest-frame wavelength grid in micron; only used if specdictionary instance is not provided
     D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of array
@@ -1217,7 +1217,7 @@ def fit_cat_Process(
         Input starting observed-frame specdictionary or specdictionary bank
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
     alpha : float, default=0.0
@@ -1289,13 +1289,13 @@ def fit_cat_Process(
 
     Ngal = len(spec_obs)
 
-    lamb_rest, D_rest, D_allz, D_obs, alpha_dict = _prepare_dicts(
+    lamb_rest, D_rest, D_allz, D_obs, alpha_bank = _prepare_dicts(
         specdictionary=specdictionary,
         lamb_rest=lamb_rest,
         D_rest=D_rest,
         D_allz=D_allz,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
         lamb_obs=lamb_obs,
         zgrid=zgrid,
@@ -1318,7 +1318,7 @@ def fit_cat_Process(
         D_allz=D_allz,
         D_obs=D_obs,
         use_D_obs=use_D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         zgrid=zgrid,
         filters=filters,
         conv=conv,
@@ -1525,7 +1525,7 @@ def _prepare_dicts(
         D_rest=None,
         D_allz=None,
         D_obs=None,
-        alpha_dict=None,
+        alpha_bank=None,
         use_D_obs=True,
         lamb_obs=None,
         zgrid=None,
@@ -1538,7 +1538,7 @@ def _prepare_dicts(
         lamb_rest = specdictionary.lamb_rest
         D_rest = specdictionary.D_rest
         D_obs = specdictionary.D_obs
-        alpha_dict = specdictionary.alpha
+        alpha_bank = specdictionary.alpha_bank
 
         if zgrid is not None:
             if D_rest is not None:
@@ -1553,15 +1553,37 @@ def _prepare_dicts(
     if not use_D_obs:
         D_obs = None
 
+    # Validate dictionary configuration
+    if alpha_bank is not None:
+        alpha_bank = np.asarray(alpha_bank)
+
+        if alpha_bank.ndim != 1 or len(alpha_bank) == 0:
+            raise ValueError("alpha_bank must be a nonempty 1D array")
+
+    for name, D in (
+        ("D_rest", D_rest),
+        ("D_obs", D_obs),
+        ("D_allz", D_allz),
+    ):
+        if D is None:
+            continue
+        if alpha_bank is None:
+            if not isinstance(D, np.ndarray):
+                raise ValueError(f"{name} must be an ndarray in single mode")
+        else:
+            if not isinstance(D, list):
+                raise ValueError(f"{name} must be a list in bank mode")
+            if len(D) != len(alpha_bank):
+                raise ValueError(f"{name} length must match alpha_bank")
+
     # Precompute redshifted templates
     if precompute and D_allz is None and D_rest is not None:
-
-        if isinstance(D_rest, np.ndarray):
+        if alpha_bank is None:
             D_allz = utils.apply_redshift_all(D_rest, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv)
-        elif isinstance(D_rest, list):
+        else:
             D_allz = [utils.apply_redshift_all(D_i, zgrid, lamb_rest, lamb_obs, filters=filters, conv=conv) for D_i in D_rest]
 
-    return lamb_rest, D_rest, D_allz, D_obs, alpha_dict
+    return lamb_rest, D_rest, D_allz, D_obs, alpha_bank
 
 def _prepare_object_dicts(
         spec_obs,
@@ -1569,7 +1591,7 @@ def _prepare_object_dicts(
         D_rest=None,
         D_allz=None,
         D_obs=None,
-        alpha_dict=None,
+        alpha_bank=None,
         use_D_obs=True,
         lamb_rest=None,
         lamb_obs=None,
@@ -1583,7 +1605,7 @@ def _prepare_object_dicts(
         err_obs,
         D_rest=D_rest,
         D_obs=D_obs,
-        alpha_dict=alpha_dict,
+        alpha_bank=alpha_bank,
         use_D_obs=use_D_obs,
     )
 
@@ -1592,7 +1614,7 @@ def _prepare_object_dicts(
     idx_D = processed['idx_D']
 
     # Select precomputed bank member
-    if isinstance(D_allz, list) and idx_D is not None:
+    if alpha_bank is not None and D_allz is not None:
         D_allz = D_allz[idx_D]
 
     # Construct redshifted templates if needed

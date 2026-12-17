@@ -581,7 +581,7 @@ def learn_dicts(
         lamb_rest_start=0.2,
         lamb_rest_end=5.5,
         lamb_rest_step=0.002,
-        alpha_dict=None,
+        alpha_bank=None,
         alpha=0.0,
         alpha_sig=0.0,
         positive=True,
@@ -669,9 +669,10 @@ def learn_dicts(
         If not supplying lamb_rest, generate a uniform lamb_rest ending at lamb_rest_start in micron
     lamb_rest_step : float, default=0.002
         If not supplying lamb_rest, generate a uniform lamb_rest with lamb_rest_step increments
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, ) or None
         If using specdictionary bank, the central alpha value associated with each set of dicitonary.
         When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        If SpecDictionary instance is initialized by this function alpha_bank determines the mode of the specdictionary (None for single, ndarray for bank)
     alpha : float, default=0.0
         Sparse coding regularization parameter for LARS-lasso
     alpha_sig : float, default=0.0
@@ -740,7 +741,7 @@ def learn_dicts(
             initialize_seed=initialize_dicts_seed,
             Ndict=Ndict,
             Ndict_obs=Ndict_obs,
-            alpha=alpha_dict,
+            alpha_bank=alpha_bank,
             D_rest=D_rest,
             A_rest=A_rest,
             B_rest=B_rest,
@@ -757,7 +758,7 @@ def learn_dicts(
 
     use_dict_bank = specdictionary._use_bank
     lamb_rest = specdictionary.lamb_rest
-    alpha_dict = specdictionary.alpha
+    alpha_bank = specdictionary.alpha_bank
 
     # if specdictionary is not a bank, directly use learn_dict()
     if not use_dict_bank:
@@ -793,6 +794,9 @@ def learn_dicts(
     # training block if specdictionary is bank
     else:
         nbank = specdictionary.nbank
+        has_rest = specdictionary.D_rest is not None
+        has_obs = specdictionary.D_obs is not None
+
         if return_change_rates:
             specdictionary.D_change_rates = []
         else:
@@ -801,26 +805,15 @@ def learn_dicts(
         update_counts_rest0 = getattr(specdictionary, "update_counts_rest", None)
         specdictionary.update_counts_rest = []
 
-        if alpha_dict is None:
-            raise ValueError("alpha_dict is required for training specdictionary bank")
-        if not isinstance(alpha_dict, np.ndarray) or len(alpha_dict) != nbank:
-            raise ValueError("alpha_dict has the wrong format")
-
         for bi in range(nbank):
-            alpha_bi = alpha_dict[bi]
+            alpha_bi = alpha_bank[bi]
 
             if verbose:
-                if isinstance(specdictionary.Ndict, np.ndarray):
-                    Ndict_bi = specdictionary.Ndict[bi]
-                else:
-                    Ndict_bi = 0
-                if isinstance(specdictionary.Ndict_obs, np.ndarray):
-                    Ndict_obs_bi = specdictionary.Ndict_obs[bi]
-                else:
-                    Ndict_obs_bi = 0
+                Ndict_bi = specdictionary.Ndict[bi] if has_rest else 0
+                Ndict_obs_bi = specdictionary.Ndict_obs[bi] if has_obs else 0
                 print(f"Train specdictionary bank {bi+1}/{nbank} with alpha = {alpha_bi:.5f}, Ndict = {Ndict_bi}, Ndict_obs = {Ndict_obs_bi} ...")
 
-            if isinstance(specdictionary.Ndict, np.ndarray) and specdictionary.Ndict[bi] > 0:
+            if has_rest:
                 D_rest_bi = specdictionary.D_rest[bi]
                 A_rest_bi = specdictionary.A_rest[bi]
                 B_rest_bi = specdictionary.B_rest[bi]
@@ -829,7 +822,7 @@ def learn_dicts(
                 A_rest_bi = None
                 B_rest_bi = None
 
-            if isinstance(specdictionary.Ndict_obs, np.ndarray) and specdictionary.Ndict_obs[bi] > 0:
+            if has_obs:
                 D_obs_bi = specdictionary.D_obs[bi]
                 A_obs_bi = specdictionary.A_obs[bi]
                 B_obs_bi = specdictionary.B_obs[bi]

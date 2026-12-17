@@ -19,7 +19,7 @@ class SpecDictionary:
             initialize_seed=42,
             Ndict=None,
             Ndict_obs=None,
-            alpha=None,
+            alpha_bank=None,
             D_rest=None,
             A_rest=None,
             B_rest=None,
@@ -33,7 +33,7 @@ class SpecDictionary:
         This initialize or read from file and generate a SpecDictionary instance.
 
         There are 3 methods to construct the instance:
-            1. Read from file with dictfile without modification. Ndict, Ndict_obs, alpha and D/A/B initialization parameters cannot be supplied together with dictfile.
+            1. Read from file with dictfile without modification. Ndict, Ndict_obs, alpha_bank and D/A/B initialization parameters cannot be supplied together with dictfile.
             2. Initialize from noise by specifying Ndict and/or Ndict_obs. Noise templates and zero matrices for A/B will be generated
             3. Initialize from supplied D_rest and/or D_obs; Ndict and Ndict_obs will be calculated from them. Optionally, A, B matrices can be supplied too
 
@@ -41,9 +41,9 @@ class SpecDictionary:
 
         Additional noise templates can be introduced using expand(), which returns a new SpecDictionary instance.
         
-        Spectral dictionary bank mode is determined by alpha; if alpha is an array, initialized D_rest or D_obs will be list of arrays with shape 
+        Spectral dictionary bank mode is determined by alpha_bank; if alpha_bank array is provided, initialized D_rest or D_obs will be list of arrays with shape 
         [ array(Ndict0, n_wavelengths), array(Ndict1, n_wavelengths), ... ]
-        alpha now defines the central regularization parameter for each dictionary in the bank. 
+        alpha_bank defines the central regularization parameter for each dictionary in the bank. 
         In this case, Ndict or Ndict_obs need to be array too with the same length, for example: Ndict = np.array([Ndict0, Ndict1, ...])
         The length will be saved as self.nbank
 
@@ -74,14 +74,15 @@ class SpecDictionary:
         Ndict : int or np.ndarray of shape (nbank, )
             Number of rest-frame dictionaries to initialize
             If not reading from file, this will be used to initialize SpecDictionary. Cannot be supplied together with D_rest or dictfile
-            If supplying Ndict as an array, SpecDictionary instance will be a dicitonary bank; self.D_rest will be a list of arrays of shape
+            If supplying alpha_bank as an array, SpecDictionary instance will be a dicitonary bank; self.D_rest will be a list of arrays of shape
             [ (Ndict_i,) for i in nbank ]
         Ndict_obs : int or np.ndarray of shape (nbank, )
             Number of obs-frame dictionaries to initialize or keep. It has the same operating logic as above. Cannot be supplied together with D_obs or dictfile
-        alpha : float or np.ndarray of shape (nbank, )
-            The alpha value associated with the SpecDictionary. For single spec dictionary, this will not be used;
-            for spec dictionary bank, alpha has to be array of shape (nbank, ) describing the central alpha value for each spec dictionary, 
-            and is required for spec dictionary bank to work
+        alpha_bank : array-like of shape (nbank,), default=None
+            Central alpha values associated with each dictionary in the bank.
+            If None, initialize a single dictionary. If supplied, initialize a dictionary bank with one member for each alpha value.
+            This parameter determines the bank configuration and is used for dictionary selection during fitting and member-specific regularization during bank training.
+            It does not specify the regularization strength used during fitting.
         D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of np.ndarrays
             Input D_rest to add to the SpecDictionary instance. Ndict will be calculated from this. Cannot be supplied with Ndict
         A_rest : np.ndarray of shape (n_dicts, n_dicts) or list of np.ndarrays
@@ -114,8 +115,8 @@ class SpecDictionary:
             Number of rest frame templates in spec dictionary or dictionary bank
         Ndict_obs : int or ndarray
             Number of observed-frame templates in spec dictionary or dictionary bank
-        alpha : float or ndarray
-            the alpha value associated with the spec dictionary
+        alpha_bank : ndarray or None
+            the central alpha values associated with the spec dictionary bank, None for single mode
         D_rest : ndarray or list
             Rest frame templates in the spec dictionary or list of dictionaries
         D_obs : ndarray or list
@@ -161,9 +162,9 @@ class SpecDictionary:
         self._D_allz_convolved = False
 
         # Initial metadata
-        self.alpha = alpha
-        self.nbank = None
-        self._use_bank = False
+        self.alpha_bank = alpha_bank
+        # self.nbank = None
+        # self._use_bank = False
         self.t_current = 0
         self.update_counts_rest = None
 
@@ -179,7 +180,7 @@ class SpecDictionary:
                     Ndict, Ndict_obs,
                     D_rest, A_rest, B_rest,
                     D_obs, A_obs, B_obs,
-                    alpha,
+                    alpha_bank,
                 )
             ):
                 raise ValueError("Cannot supply dictionary initialization parameters together with dictfile.")
@@ -191,7 +192,7 @@ class SpecDictionary:
 
         else:
             self._initialize_dict(
-                alpha=alpha,
+                alpha_bank=alpha_bank,
                 Ndict=Ndict,
                 Ndict_obs=Ndict_obs,
                 lamb_rest=lamb_rest,
@@ -208,6 +209,16 @@ class SpecDictionary:
                 B_obs=B_obs,
                 normalize_supplied_dicts=normalize_supplied_dicts,
             )
+
+    @property
+    def _use_bank(self):
+        """Whether this instance is a dictionary bank."""
+        return self.alpha_bank is not None
+
+    @property
+    def nbank(self):
+        """Number of bank members, or None in single mode."""
+        return len(self.alpha_bank) if self.alpha_bank is not None else None
 
     
     def _read_dict(self, dictfile):
@@ -229,8 +240,14 @@ class SpecDictionary:
             with np.load(dictfile) as dicts:
                 keys = dicts.keys()
 
-                if 'alpha' in keys:
-                    self.alpha = dicts['alpha']
+                if 'alpha_bank' in keys:
+                    self.alpha_bank = dicts['alpha_bank']
+
+                elif 'alpha' in keys:
+                    alpha_old = dicts['alpha']
+
+                    if np.ndim(alpha_old) != 0:
+                        self.alpha_bank = alpha_old
 
                 if 'lamb_rest' in keys:
                     self.lamb_rest = dicts['lamb_rest']
@@ -272,8 +289,14 @@ class SpecDictionary:
         elif dictfile.suffix.lower() in ('.h5', '.hdf5'):
             with h5py.File(dictfile, 'r') as f:
 
-                if 'alpha' in f:
-                    self.alpha = f['alpha'][()]
+                if 'alpha_bank' in f:
+                    self.alpha_bank = f['alpha_bank'][()]
+
+                elif 'alpha' in f:
+                    alpha_old = f['alpha'][()]
+
+                    if np.ndim(alpha_old) != 0:
+                        self.alpha_bank = alpha_old
 
                 if 'lamb_rest' in f:
                     self.lamb_rest = f['lamb_rest'][()]
@@ -367,7 +390,7 @@ class SpecDictionary:
             raise ValueError(f"Unsupported dictionary file type: {dictfile.suffix}")
 
         # Determine bank configuration from loaded data
-        self._configure_bank(alpha=self.alpha, D_rest=self.D_rest, D_obs=self.D_obs)
+        self._configure_bank(alpha_bank=self.alpha_bank, D_rest=self.D_rest, D_obs=self.D_obs)
         self.A_rest, self.B_rest = _initialize_AB(self.D_rest, self.A_rest, self.B_rest)
         self.A_obs, self.B_obs = _initialize_AB(self.D_obs, self.A_obs, self.B_obs)
 
@@ -418,7 +441,7 @@ class SpecDictionary:
 
     def _initialize_dict(
             self,
-            alpha=None,
+            alpha_bank=None,
             Ndict=None,
             Ndict_obs=None,
             lamb_rest=None,
@@ -503,7 +526,7 @@ class SpecDictionary:
         # --------------------------------------------------
 
         self._configure_bank(
-            alpha=alpha,
+            alpha_bank=alpha_bank,
             D_rest=D_rest,
             D_obs=D_obs,
             Ndict=Ndict,
@@ -724,7 +747,7 @@ class SpecDictionary:
 
     def _configure_bank(
             self,
-            alpha=None,
+            alpha_bank=None,
             D_rest=None,
             D_obs=None,
             Ndict=None,
@@ -735,21 +758,21 @@ class SpecDictionary:
         """
 
         # --------------------------------------------------
-        # Determine mode from alpha
+        # Determine mode from alpha_bank
         # --------------------------------------------------
 
-        if alpha is not None:
-            alpha = np.asarray(alpha)
-            if alpha.ndim == 0:
-                alpha = alpha.item()
-            elif alpha.ndim != 1:
-                raise ValueError("alpha must be a scalar or 1D array")
+        use_bank = alpha_bank is not None
 
-        use_bank = isinstance(alpha, np.ndarray)
         if use_bank:
-            nbank = len(alpha)
-            if nbank == 0:
-                raise ValueError("alpha cannot be an empty array")
+            alpha_bank = np.asarray(alpha_bank)
+
+            if alpha_bank.ndim != 1:
+                raise ValueError("alpha_bank must be a 1D array")
+            if len(alpha_bank) == 0:
+                raise ValueError("alpha_bank cannot be an empty array")
+
+            nbank = len(alpha_bank)
+
         else:
             nbank = None
 
@@ -766,10 +789,10 @@ class SpecDictionary:
                 if not isinstance(D, list):
                     raise ValueError(f"{name} must be a list in bank mode")
                 if len(D) != nbank:
-                    raise ValueError(f"{name} length does not match alpha")
+                    raise ValueError(f"{name} length does not match alpha_bank")
             else:
                 if not isinstance(D, np.ndarray):
-                    raise ValueError(f"{name} must be an ndarray in single mode; a bank requires an alpha array")
+                    raise ValueError(f"{name} must be an ndarray in single mode; a bank requires an alpha_bank array")
 
             # Validate the template dimensions and bank members
             _get_nwav(D)
@@ -810,9 +833,9 @@ class SpecDictionary:
         # Save validated configuration
         # --------------------------------------------------
 
-        self.alpha = alpha
-        self._use_bank = use_bank
-        self.nbank = nbank
+        self.alpha_bank = alpha_bank
+        # self._use_bank = use_bank
+        # self.nbank = nbank
 
 # ============================================================================
 # SpecDictionary private helper functions
@@ -1134,7 +1157,7 @@ def _normalize_dicts(D):
 
 
 def combine_SpecDictionary(
-        alpha_dict,
+        alpha_bank,
         dict_list
 ):
     '''
@@ -1142,7 +1165,7 @@ def combine_SpecDictionary(
 
     Parameters
     ----------
-    alpha_dict : np.ndarray of shape (nbank, )
+    alpha_bank : np.ndarray of shape (nbank, )
         Center alpha values associated with each SpecDictionary instance
     dict_list : list
         a list of SpecDictionary instances
@@ -1183,7 +1206,7 @@ def combine_SpecDictionary(
         B_obs = None
 
     specdictionary_out = SpecDictionary(
-        alpha=alpha_dict,
+        alpha_bank=alpha_bank,
         lamb_rest=dict_list[0].lamb_rest,
         lamb_obs=dict_list[0].lamb_obs,
         D_rest=D_rest,
@@ -1282,7 +1305,7 @@ def save_dicts(
 
         # Save metadata
         for key in (
-            "alpha",
+            "alpha_bank",
             "lamb_rest",
             "lamb_obs",
             "lamb_obs_size",
@@ -1357,52 +1380,40 @@ def process_Dicts(
         err_obs,
         D_rest=None,
         D_obs=None,
-        alpha_dict=None,
+        alpha_bank=None,
         use_D_obs=True,
 ):
     '''
     Process the input signal and spec dictionary information for fitting.
-    spec_obs and err_obs is only used to calculate 1/ynorm in the case of spec dictionary bank, which also requires alpha_dict to compare with.
+    spec_obs and err_obs is only used to calculate 1/ynorm in the case of spec dictionary bank, which also requires alpha_bank to compare with.
     
     If D_rest/D_obs are array, they will be directly returned. If they are list (spec dictionary bank), the current one to be used will be returned, 
     along with idx_D (where the current one is in the bank).
     '''
+
     if not use_D_obs:
         D_obs = None
-    
-    Ndict, Ndict_max, Ndict_obs, Ndict_obs_max = get_Ndicts(D_rest, D_obs)
 
-    if (
-        isinstance(Ndict, np.ndarray) or
-        isinstance(Ndict_obs, np.ndarray)
-    ):
-        use_dict_banks = True
-        if use_dict_banks and alpha_dict is None:
-            raise ValueError("alpha_dict is needed when using spec dictionary banks")
-    else:
-        use_dict_banks = False
+    Ndict, Ndict_max, Ndict_obs, Ndict_obs_max = get_Ndicts(
+        D_rest, D_obs
+    )
 
     idx_D = None
 
-    if use_dict_banks:
-        ynorm = np.linalg.norm(spec_obs/err_obs)
-        if ynorm != 0:
-            alpha_now = 1/ynorm
-        else:
-            # safeguard against some 0 flux objects having ynorm=0
-            alpha_now = 0.2
+    if alpha_bank is not None:
+
+        ynorm = np.linalg.norm(spec_obs / err_obs)
+        alpha_now = 1 / ynorm if ynorm != 0 else 0.2
+
+        idx_D = np.argmin(np.abs(alpha_bank - alpha_now))
 
         if D_rest is not None:
-            idx_D = np.argmin(np.abs(alpha_dict - alpha_now))
             D_rest = D_rest[idx_D]
             Ndict_now = Ndict[idx_D]
-            # if D_allz is not None:
-                # D_allz = D_allz[idx_D]
         else:
             Ndict_now = 0
 
         if D_obs is not None:
-            idx_D = np.argmin(np.abs(alpha_dict - alpha_now))
             D_obs = D_obs[idx_D]
             Ndict_obs_now = Ndict_obs[idx_D]
         else:
