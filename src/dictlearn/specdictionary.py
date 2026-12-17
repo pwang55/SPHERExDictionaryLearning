@@ -1388,7 +1388,7 @@ def process_Dicts(
     spec_obs and err_obs is only used to calculate 1/ynorm in the case of spec dictionary bank, which also requires alpha_bank to compare with.
     
     If D_rest/D_obs are array, they will be directly returned. If they are list (spec dictionary bank), the current one to be used will be returned, 
-    along with idx_D (where the current one is in the bank).
+    along with idx_bank (where the current one is in the bank).
     '''
 
     if not use_D_obs:
@@ -1398,24 +1398,24 @@ def process_Dicts(
         D_rest, D_obs
     )
 
-    idx_D = None
+    idx_bank = None
 
     if alpha_bank is not None:
 
         ynorm = np.linalg.norm(spec_obs / err_obs)
         alpha_now = 1 / ynorm if ynorm != 0 else 0.2
 
-        idx_D = np.argmin(np.abs(alpha_bank - alpha_now))
+        idx_bank = np.argmin(np.abs(alpha_bank - alpha_now))
 
         if D_rest is not None:
-            D_rest = D_rest[idx_D]
-            Ndict_now = Ndict[idx_D]
+            D_rest = D_rest[idx_bank]
+            Ndict_now = Ndict[idx_bank]
         else:
             Ndict_now = 0
 
         if D_obs is not None:
-            D_obs = D_obs[idx_D]
-            Ndict_obs_now = Ndict_obs[idx_D]
+            D_obs = D_obs[idx_bank]
+            Ndict_obs_now = Ndict_obs[idx_bank]
         else:
             Ndict_obs_now = 0
 
@@ -1424,7 +1424,7 @@ def process_Dicts(
         Ndict_obs_now = Ndict_obs
 
     out = {
-        'idx_D': idx_D,
+        'idx_bank': idx_bank,
         'Ndict_now': Ndict_now,
         'Ndict_max': Ndict_max,
         'Ndict_obs_now': Ndict_obs_now,

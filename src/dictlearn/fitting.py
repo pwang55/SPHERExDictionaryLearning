@@ -138,7 +138,7 @@ def larslasso_zgrid(
                                      if specdictionary bank is used, this will not reflect the max number of coefficients, and will change from object ot object
         - 'ncoef_rest_zgrid' (np.ndarray) : number of activated rest-frame templates at each redshift
         - 'ncoef_obs_zgrid' (np.ndarray) : number of activated obs-frame templates at each redshift
-        - 'idx_D' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
+        - 'idx_bank' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
         - 'b' (float) : LARS-lasso offset at zpeak on grid. If not using center_Xy this will always be 0
         - 'model' (np.ndarray) : best-fit model at zpeak on grid from both D_rest and D_obs with length (nfilt, )
         - 'model_rest' (np.ndarray) : best-fit model at zpeak on grid from D_rest
@@ -188,7 +188,7 @@ def larslasso_zgrid(
         conv=conv,
     )
 
-    idx_D = processed['idx_D']
+    idx_bank = processed['idx_bank']
     Ndict_now = processed['Ndict_now']
     Ndict_max = processed['Ndict_max']
     Ndict_obs_now = processed['Ndict_obs_now']
@@ -283,7 +283,7 @@ def larslasso_zgrid(
         'coef_obs': coef_obs_zpeak,
         'ncoef_rest_zgrid': ncoef_rest_zgrid,
         'ncoef_obs_zgrid': ncoef_obs_zgrid,
-        'idx_D': idx_D,
+        'idx_bank': idx_bank,
         'b': b_zpeak,
         'model': model_zpeak,
         'model_rest': model_rest_zpeak,
@@ -411,7 +411,7 @@ def marginalize_zgrid(
         - 'zlower' (float) : lower bound of zPDF defined by probline; when probline~0.1585 this is lower 68% z
         - 'zupper' (float) : upper bound of zPDF defined by probline; when probline~0.1585 this is upper 68% z
         - 'zstd' (float) : standard deviation of zPDF, defined as square root of the second raw moment minus the square of the first raw moment (mean)
-        - 'idx_D' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
+        - 'idx_bank' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
         - 'zgrid' (np.ndarray) : the zgrid used in the fit
         - 'zspec_pit' (float) : PIT at zspec (integration of zPDF from 0 to zspec), if zture is not provided, PIT=-99
         - 'pdf' (np.ndarray) : zPDF normalized to peak=1
@@ -466,7 +466,7 @@ def marginalize_zgrid(
         conv=conv,
     )
 
-    idx_D = processed['idx_D']
+    idx_bank = processed['idx_bank']
     Ndict_now = processed['Ndict_now']
     Ndict_max = processed['Ndict_max']
     Ndict_obs_now = processed['Ndict_obs_now']
@@ -513,7 +513,7 @@ def marginalize_zgrid(
         'zlower': zl,
         'zupper': zu,
         'zstd': zstd,
-        'idx_D': idx_D,
+        'idx_bank': idx_bank,
         'zgrid': zgrid,
         'zspec_pit': zspec_pit,
         'logpdf': log_pdfs,
@@ -670,7 +670,7 @@ def fit_z(
         - 'model' (np.ndarray) : best-fit model at z from both D_rest and D_obs with length (nfilt, )
         - 'model_rest' (np.ndarray) : best-fit model at z from D_rest
         - 'model_obs' (np.ndarray) : best-fit model at z from D_obs
-        - 'idx_D' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
+        - 'idx_bank' (int) : the specdictionary index if input specdictionary is bank; will be 0 if not using bank
         - 'cost' (float) : cost function value of LARS-lasso at z
         - 'alpha_path' (np.ndarray) : LARS-lasso alpha (activation dot product) path
     '''
@@ -692,7 +692,7 @@ def fit_z(
         alpha_bank=alpha_bank,
         use_D_obs=use_D_obs
     )
-    idx_D = processed_dicts['idx_D']
+    idx_bank = processed_dicts['idx_bank']
     Ndict_now = processed_dicts['Ndict_now']
     Ndict_max = processed_dicts['Ndict_max']
     Ndict_obs_now = processed_dicts['Ndict_obs_now']
@@ -740,7 +740,7 @@ def fit_z(
         'model': model,
         'model_rest': model_rest,
         'model_obs': model_obs,
-        'idx_D': idx_D,
+        'idx_bank': idx_bank,
         'cost': cost,
         'alpha_path': alpha_path
     }
@@ -1611,11 +1611,11 @@ def _prepare_object_dicts(
 
     D_rest = processed['D_rest']
     D_obs = processed['D_obs']
-    idx_D = processed['idx_D']
+    idx_bank = processed['idx_bank']
 
     # Select precomputed bank member
     if alpha_bank is not None and D_allz is not None:
-        D_allz = D_allz[idx_D]
+        D_allz = D_allz[idx_bank]
 
     # Construct redshifted templates if needed
     if D_allz is None and D_rest is not None:
