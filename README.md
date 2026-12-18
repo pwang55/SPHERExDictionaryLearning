@@ -99,7 +99,7 @@ sd = specdict.SpecDictionary(
 ```
 It is strongly recommended that `alpha_bank` has decreasing order (correspond to smaller l2 regularization).
 
-**Initialize with an existing D_rest or D_obs template array**
+**Initialize with an existing D_rest or D_obs template array (or list of array)**
 ```python
 sd = specdict.SpecDictionary(
     D_rest=D_rest,
@@ -111,7 +111,6 @@ sd.expand(
     Ndict_add=[1,1,1,1,2],  # this has to match D_rest's dictionary bank shape
     Ndict_obs_add=1
 )
-
 ```
 ### Reading compatible catalog
 
@@ -126,6 +125,43 @@ learn_sd = learning.learn_dicts(
     specdictionary=sd,
     alpha=0.003,    # this is not needed if sd is dictionary bank
     Nepoch=50
+)
+```
+
+### Fitting
+
+**Fitting to single spectra**
+```python
+larslasso_result = fitting.larslasso_zgrid(
+    lamb_obs=lamb_obs,
+    spec_obs=spec,
+    err_obs=err,
+    specdictionary=sd,
+    zgrid=zgrid,    # function initialize zgrid if not given
+    alpha_sig=1.0,
+)
+
+marginalize_result = fitting.marginalize_zgrid(
+    lamb_obs=lamb_obs,
+    spec_obs=spec,
+    err_obs=err,
+    specdictionary=sd,
+    zgrid=zgrid,    # function initialize zgrid if not given
+    alpha_sig=1.0,
+    zoutput='zpeak' # for marginalize_zgrid, you need to specify which coef and model output you want; default is zpeak
+)
+```
+**Fitting to a full catalog with multiprocess.Process**
+```python
+all_results = fitting.fit_cat_Process(
+    cat=cat,
+    nthread=4,
+    specdictionary=sd,
+    zgrid=zgrid,
+    alpha=0.0,
+    alpha_sig=1.0,
+    marginalization=True,
+    marginalization_max_alpha=0.033,
 )
 ```
 
