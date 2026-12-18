@@ -70,18 +70,18 @@ from dictlearn.specdictionary import SpecDictionary
 from dictlearn.learning import learn_dicts
 ```
 
-Check `tutorials/quickstart.ipynb` for a simple quickstart guide:
-[Quick Start Tutorial](tutorials/quickstart.ipynb).
+Check [Quick Start Tutorial](tutorials/quickstart.ipynb) for a simple quickstart guide.
+
 
 ### Using SpecDictionary Class
 
 **Read from compatible file**
-```
+```python
 sd = specdict.SpecDictionary(dictfile='path/to/learned_specdictionary.h5')
 ```
 **Initialize SpecDictionary from noise**
 
-```
+```python
 sd = specdict.SpecDictionary(
     Ndict=10
 )
@@ -90,7 +90,7 @@ Optionally supply `lamb_rest` or determine the format from `lamb_rest_*` keyword
 Optionally set `lamb_obs` or `lamb_obs_size`.
 
 Initialize dictionary bank:
-```
+```python
 sd = specdict.SpecDictionary(
     alpha_bank=[0.08, 0.05, 0.02, 0.01, 0.005],
     Ndict=[1,2,3,4,5],
@@ -100,7 +100,7 @@ sd = specdict.SpecDictionary(
 It is strongly recommended that `alpha_bank` has decreasing order (correspond to smaller l2 regularization).
 
 **Initialize with an existing D_rest or D_obs template array**
-```
+```python
 sd = specdict.SpecDictionary(
     D_rest=D_rest,
     D_obs=D_obs
@@ -115,12 +115,12 @@ sd.expand(
 ```
 ### Reading compatible catalog
 
-```
+```python
 cat = data.Catalog('path/to/catalog.npz')
 ```
 
 ### Dictionary learning from SpecDictionary and Catalog
-```
+```python
 learn_sd = learning.learn_dicts(
     cat=cat,
     specdictionary=sd,
