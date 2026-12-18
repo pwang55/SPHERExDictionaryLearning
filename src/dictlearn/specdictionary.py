@@ -525,6 +525,12 @@ class SpecDictionary:
         # Determine dictionary bank configuration
         # --------------------------------------------------
 
+        if isinstance(Ndict, (list, tuple)):
+            Ndict = np.asarray(Ndict)
+
+        if isinstance(Ndict_obs, (list, tuple)):
+            Ndict_obs = np.asarray(Ndict_obs)
+
         self._configure_bank(
             alpha_bank=alpha_bank,
             D_rest=D_rest,
@@ -889,6 +895,9 @@ def _expand_dicts(
         # A scalar adds the same number to every member
         if isinstance(Ndict_add, (int, np.integer)):
             Ndict_add = np.full(nbank, Ndict_add, dtype=int)
+
+        elif isinstance(Ndict_add, (list, tuple)):
+            Ndict_add = np.asarray(Ndict_add)
 
         if not isinstance(Ndict_add, np.ndarray):
             raise ValueError("Ndict_add must be an integer or ndarray")
