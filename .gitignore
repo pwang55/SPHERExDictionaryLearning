@@ -2,3 +2,5 @@ testing/
 src/dictlearn/__pycache__/
 src/SpherexDictionaryLearning.egg-info/
 .DS_Store
+.vscode
+SPHERExDictionaryLearning.code-workspace

@@ -329,7 +329,7 @@ def marginalize_zgrid(
     '''
     Fit a galaxy with spectra dictionary by calculating P(z) across a redshift grid, marginalized over all coefficients,
     return PDF statistics including zbest, zpeak, zstd, coefficient, model etc.
-    Unlike fit_zgrid, coefficients are always required to be non-negative, and center_Xy=False, unit_X/y=True.
+    Unlike larslasso_zgrid, coefficients are always required to be non-negative, and center_Xy=False, unit_X/y=True.
     LARS-lasso is not used in this function, hence path is also not returned; related features such as best_estimator, max_feature, active_ols are not available.
 
     Noted that if both alpha and alpha_sig are provided, the function use the max of the two to define the actual regularization parameter being used.
@@ -939,7 +939,7 @@ def fit_cat_worker(
         alpha_bank=None,
         alpha=0.0,
         alpha_sig=0.0,
-        fit_zgrid_kws=None,
+        larslasso_zgrid_kws=None,
         marginalize_zgrid_kws=None,
         zgrid=None,
         filters=None,
@@ -993,8 +993,8 @@ def fit_cat_worker(
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0
         The regularization parameter for LARS-lasso in correlation uncertainty unit, alpha_sig=1.0 means 1-sigma above 0 for template activation.
-    fit_zgrid_kws : dict, default={'positive': True, 'error': True}
-        Additional fit_zgrid() related keywords not listed here
+    larslasso_zgrid_kws : dict, default={'positive': True, 'error': True}
+        Additional larslasso_zgrid() related keywords not listed here
     marginalize_zgrid_kws : dict, default={'zoutput': 'zpeak'}
         Additional marginalize_zgrid() related keywords not listed here
     zgrid : np.ndarray of shape (n_z, )
@@ -1056,9 +1056,9 @@ def fit_cat_worker(
         spherex_id=spherex_id,
     )
 
-    fit_zgrid_kws = dict(fit_zgrid_kws or {})
-    fit_zgrid_kws.setdefault('positive', True)
-    fit_zgrid_kws.setdefault('error', True)
+    larslasso_zgrid_kws = dict(larslasso_zgrid_kws or {})
+    larslasso_zgrid_kws.setdefault('positive', True)
+    larslasso_zgrid_kws.setdefault('error', True)
 
     marginalize_zgrid_kws = dict(marginalize_zgrid_kws or {})
     marginalize_zgrid_kws.setdefault('zoutput', 'zpeak')
@@ -1108,7 +1108,7 @@ def fit_cat_worker(
             fit_kws = marginalize_zgrid_kws
         else:
             fit_func = larslasso_zgrid
-            fit_kws = fit_zgrid_kws
+            fit_kws = larslasso_zgrid_kws
 
         fit_out = fit_func(
             lamb_obs=lamb_obs,
@@ -1224,8 +1224,8 @@ def fit_cat_Process(
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0
         The regularization parameter for LARS-lasso in correlation uncertainty unit, alpha_sig=1.0 means 1-sigma above 0 for template activation.
-    fit_zgrid_kws : dict, default={'positive': True, 'error': True}
-        Additional fit_zgrid() related keywords not listed here
+    larslasso_zgrid_kws : dict, default={'positive': True, 'error': True}
+        Additional larslasso_zgrid() related keywords not listed here
     marginalize_zgrid_kws : dict, default={'zoutput': 'zpeak'}
         Additional marginalize_zgrid() related keywords not listed here
     zgrid : np.ndarray of shape (n_z, )
