@@ -325,6 +325,7 @@ def marginalize_zgrid(
         probline=0.317/2,
         zoutput='zpeak',
         pz=None,
+        normalize_prior=True,
 ):
     '''
     Fit a galaxy with spectra dictionary by calculating P(z) across a redshift grid, marginalized over all coefficients,
@@ -400,7 +401,9 @@ def marginalize_zgrid(
         Can be 'zpeak'/'z_pdfmax', 'zbest' 'zmed'; return the fit coefficient and model at chosen redshift using LARS-lasso
     pz : np.ndarray of shape (n_z, ), default=None
         Optional redshift prior function that will be multiplied directly to zPDF
-
+    normalize_prior, : bool, default=True
+        Whether to normalize the exponential prior on non-negative template coefficients by 
+        including sum(log(lambda)) in the marginalized log probability. 
     Returns
     -------
     outputs_dict : dict
@@ -494,7 +497,8 @@ def marginalize_zgrid(
                 ynorm=ynorm, 
                 tol=cdf_tol, 
                 e=e, 
-                max_steps=cdf_max_steps
+                max_steps=cdf_max_steps,
+                normalize_prior=normalize_prior,
                 )
         else:
             log_pdfs[i] = -np.inf
@@ -1382,7 +1386,7 @@ def fit_cat_Process(
     return outputs_dict
 
 
-def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e=0.01, normalize_prior=False):
+def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e=0.01, normalize_prior=True):
     '''
     Use Probit model approximate and expectation propagation, along with MVN and shifted mean from LASSO penalty terms, 
     calculate the log posterior at a redshift
@@ -1408,7 +1412,7 @@ def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e
         Controls the smoothness of the probit factors and may affect
         the numerical stability, convergence, and accuracy of the
         expectation propagation approximation.
-    normalize_prior : bool, default=False
+    normalize_prior : bool, default=True
         Normalize the LASSO prior by log_pdf + sum(log(lambda))
     
     Returns
@@ -1430,7 +1434,7 @@ def logpdf_D_thisz(D_thisz, spec_obs, err_obs, alpha, tol=1e-3, max_steps=200, e
     )
 
 
-def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normalize_prior=False):
+def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normalize_prior=True):
     '''
     Use Probit model approximate and expectation propagation, along with MVN and shifted mean from LASSO penalty terms, 
     calculate the log posterior at a redshift. Similar to logpdf_D_thisz but directly using X=(D/err).T and y=(spec/err),
@@ -1457,7 +1461,7 @@ def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normaliz
         Controls the smoothness of the probit factors and may affect
         the numerical stability, convergence, and accuracy of the
         expectation propagation approximation.
-    normalize_prior : bool, default=False
+    normalize_prior : bool, default=True
         Normalize the LASSO prior by log_pdf + sum(log(lambda))
     
     Returns
@@ -1467,13 +1471,19 @@ def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normaliz
     '''
     if ynorm is None:
         ynorm = np.linalg.norm(y)
+
+    Xnorms = np.linalg.norm(X, axis=0)
+    lmb = ynorm * alpha * Xnorms
+
+    if normalize_prior:
+        if not np.all(np.isfinite(lmb) & (lmb >= 0)):
+            raise ValueError("Coefficient prior rates (lambda) must be non-negative and finite.")
+
     P = X.T @ X
     cov = np.linalg.inv(P)
     mu = cov @ X.T @ y
     chi2_ols = np.sum((mu @ X.T - y)**2)
-    Xnorms = np.linalg.norm(X, axis=0)
 
-    lmb = ynorm * alpha * Xnorms
     u = mu - cov @ lmb
     log_intJ_term1 = -chi2_ols/2
     log_intJ_term2 = -lmb.T @ mu
@@ -1482,8 +1492,16 @@ def logpdf_Xy(X, y, alpha, ynorm=None, tol=1e-3, max_steps=200, e=0.01, normaliz
     # log_intJ_term4 = func.multivariate_gaussian_logint(cov)
     logcdf, _, _, _ = funcs.probit_logcdf(u, cov, tol=tol, e=e, max_steps=max_steps)        
     log_pdf = log_intJ_term1 + log_intJ_term2 + log_intJ_term3 + log_intJ_term4 + logcdf
+
     if normalize_prior:
-        log_pdf = log_pdf + np.sum(np.log(lmb))
+        if alpha == 0:
+            log_pdf += np.sum(np.log(Xnorms))
+        else:
+            log_pdf += np.sum(np.log(lmb))
+
+    # if normalize_prior:
+        # log_pdf = log_pdf + np.sum(np.log(lmb))
+        # log_pdf += np.sum(np.log(lmb[lmb > 0]))
     return log_pdf
 
 def save_fitted_results(

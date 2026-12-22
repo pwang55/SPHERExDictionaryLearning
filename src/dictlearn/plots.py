@@ -899,6 +899,10 @@ def plot_bestfit_zgrid(
         zspec_vline_kws=None,
         zfit_vline_kws=None,
         vspan_kws=None,
+        sigma_text_kws=None,
+        sigma_bbox_kws=None,
+        sed_legend_kws=None,
+        pdf_legend_kws=None,
         rc_kws=None,
         layout_kws=None,
         savefig_kws=None,
@@ -1078,6 +1082,33 @@ def plot_bestfit_zgrid(
         'alpha': 0.12,
     } | (vspan_kws or {})
 
+    sigma_text_kws = {
+        'x': 0.03,
+        'y': 0.97,
+        'ha': 'left',
+        'va': 'top',
+        'fontsize': 8,
+    } | (sigma_text_kws or {})
+
+    sigma_bbox_kws = {
+        'boxstyle': 'round,pad=0.3',
+        'facecolor': 'white',
+        'edgecolor': 'lightgray',
+        'alpha': 0.2,
+    } | (sigma_bbox_kws or {})
+
+    sed_legend_kws = {
+        'loc': 'best',
+        'fontsize': 10,
+        'framealpha': 0.8,
+    } | (sed_legend_kws or {})
+
+    pdf_legend_kws = {
+        'loc': 'best',
+        'fontsize': 9,
+        'framealpha': 0.8,
+    } | (pdf_legend_kws or {})
+
     rc_kws = {
         'figure.figsize': (8, 6),
         'axes.labelsize': 12,
@@ -1124,6 +1155,16 @@ def plot_bestfit_zgrid(
             precompute=False,
         )
     )
+
+
+    # Rest-frame templates are required for SED fitting
+    if D_rest is None or lamb_rest is None:
+        raise ValueError(
+            "plot_bestfit_zgrid() requires D_rest and lamb_rest, "
+            "either supplied directly or through a SpecDictionary "
+            "instance. D_allz alone is insufficient because the "
+            "SED model is evaluated at the selected redshift."
+        )
 
     # --------------------------------------------------
     # Common fitting arguments
@@ -1179,6 +1220,7 @@ def plot_bestfit_zgrid(
             **(fit_z_kws | fit_common_kws),
         )['model']
 
+        result['frac_err'] = result['zstd'] / (1.0 + result['zbest'])
         results[method] = result
 
     # --------------------------------------------------
@@ -1387,6 +1429,28 @@ def plot_bestfit_zgrid(
                 label=r'$N_{\rm active}$ (LARS-lasso)',
             )
 
+
+        # --------------------------------------------------
+        # Display sigma_z/(1+z) textbos
+        # --------------------------------------------------
+
+        sigma_lines = []
+
+        for method, result in results.items():
+            symbol = 'L' if method == 'larslasso' else 'M'
+
+            sigma_lines.append(
+                rf'$\sigma_z^{{({symbol})}}/(1+z^{{({symbol})}})'
+                rf'={result["frac_err"]:.3f}$'
+            )
+
+        ax_pdf.text(
+            s='\n'.join(sigma_lines),
+            transform=ax_pdf.transAxes,
+            bbox=sigma_bbox_kws,
+            **sigma_text_kws,
+        )
+
         # --------------------------------------------------
         # Axis settings
         # --------------------------------------------------
@@ -1394,8 +1458,8 @@ def plot_bestfit_zgrid(
         ax_sed.set(**sed_ax_kws)
         ax_pdf.set(**pdf_ax_kws)
 
-        ax_sed.legend()
-        ax_pdf.legend()
+        ax_sed.legend(**sed_legend_kws)
+        ax_pdf.legend(**pdf_legend_kws)
 
         if title is not None:
             fig.suptitle(title)
