@@ -23,6 +23,35 @@ def _copy_for_training(specdictionary):
 
     return out
 
+def _prepare_training_alpha(value, name, nbank=None):
+    """
+    Validate training regularization parameters.
+
+    In single mode, require a scalar.
+    In bank mode, broadcast scalars or validate a 1D array.
+    """
+    value = np.asarray(value, dtype=float)
+
+    if not np.all(np.isfinite(value) & (value >= 0)):
+        raise ValueError(f"{name} must be nonnegative and finite")
+
+    # Single dictionary
+    if nbank is None:
+        if value.ndim != 0:
+            raise ValueError(f"{name} must be a scalar in single mode")
+
+        return float(value)
+
+    # Dictionary bank: broadcast scalar
+    if value.ndim == 0:
+        return np.full(nbank, float(value), dtype=float)
+
+    # Dictionary bank: validate individual values
+    if value.shape != (nbank,):
+        raise ValueError(f"{name} must be a scalar or have shape ({nbank},)")
+
+    return value.copy()
+
 def learn_dict(
         cat=None,
         lamb_obs=None,
@@ -55,6 +84,7 @@ def learn_dict(
         train_order_seed=1,
         return_change_rates=False,
         return_update_counts=True,
+        set_untrained_0=False,
         return_specdictionary=False,
         initialize_seed=42,
         inplace=False,
@@ -152,9 +182,13 @@ def learn_dict(
         observed spectral coverage of each source when the corresponding template coefficient is nonzero and the template is not fixed. 
         Existing counts are preserved across training runs.
         If False, existing counts are preserved without incrementing.
+    set_untrained_0 : bool, default=False
+        If True, after all training epochs, set rest-frame template wavelength elements with zero cumulative update counts to zero
+        and renormalize each nonzero, non-fixed template to unit L2 norm.
+        Fixed templates are left unchanged. Automatically enables return_update_counts.
     return_specdictionary : bool, default=False
         If True, return the learning result as a SpecDictionary instance
-        If False, return will be just a python dict with keys {'D_rest', 'A_rest', 'B_rest', 'D_obs', 'A_obs', 'B_obs'}
+        If False, return will be just a python dict with keys (see Returns)
     initialize_seed : int, default=42
         If D_rest and D_obs are being initialized with noise, the random seed for initialization
     inplace : bool, default=False
@@ -171,9 +205,11 @@ def learn_dict(
         if not return_specdictionary, the output will just be a python dict with those attributes as keys
 
     contents in specdictionary_out:
+        lamb_rest, lamb_obs,
         D_rest, A_rest, B_rest,
         D_obs, A_obs, B_obs,
-        D_change_rates, update_counts_rest, t_current.
+        D_change_rates, update_counts_rest, t_current
+        alpha, alpha_sig
     '''
 
     if cat is not None:
@@ -187,6 +223,12 @@ def learn_dict(
 
     if lamb_obs is None:
         raise ValueError("lamb_obs is required!")
+
+    alpha = _prepare_training_alpha(alpha, 'alpha')
+    alpha_sig = _prepare_training_alpha(alpha_sig, 'alpha_sig')
+
+    if set_untrained_0:
+        return_update_counts = True
 
     if specdictionary is not None:
         if specdictionary._use_bank:
@@ -507,6 +549,8 @@ def learn_dict(
     # --------------------------------------------------
 
     outs = {
+        'lamb_rest': lamb_rest,
+        'lamb_obs': lamb_obs,
         'D_rest': D_rest,
         'A_rest': A_rest,
         'B_rest': B_rest,
@@ -516,7 +560,26 @@ def learn_dict(
         'D_change_rates': D_change_rates,
         'update_counts_rest': update_counts_rest,
         't_current': t_current,
+        'alpha': alpha,
+        'alpha_sig': alpha_sig,
     }
+
+    # --------------------------------------------------
+    # Zero untrained wavelength regions and renormalize
+    # --------------------------------------------------
+
+    if set_untrained_0 and D_rest is not None:
+
+        D_rest[fix_dicts_rest:] = np.where(
+            update_counts_rest[fix_dicts_rest:] > 0,
+            D_rest[fix_dicts_rest:],
+            0.0,
+        )
+
+        D_rest[fix_dicts_rest:] = specdict._normalize_dicts(
+            D_rest[fix_dicts_rest:]
+        )
+
 
     # --------------------------------------------------
     # Construct an instance only if necessary
@@ -597,6 +660,7 @@ def learn_dicts(
         train_order_seed=1,
         return_change_rates=False,
         return_update_counts=True,
+        set_untrained_0=False,
         inplace=False,
         verbose=True,
 ):
@@ -618,6 +682,9 @@ def learn_dicts(
     Alpha_sig is in unit of correlation uncertainty (=1/ynorm), but noted that if both alpha and alpha_sig are provided,
     only the maximum of the two will be set.
     
+    Training regularization is determined exclusively by alpha and alpha_sig, independently of alpha_bank.
+    The supplied training settings are recorded as attributes alpha and alpha_sig in the returned SpecDictionary instance.
+
     Unlike the lower level function learn_dict(), this function always return galaxy spectra SpecDictionary instance. 
     If input SpecDictionary instance is given, a copy will be returned unless inplace=True
 
@@ -670,13 +737,14 @@ def learn_dicts(
     lamb_rest_step : float, default=0.002
         If not supplying lamb_rest, generate a uniform lamb_rest with lamb_rest_step increments
     alpha_bank : np.ndarray of shape (nbank, ) or None
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
-        If SpecDictionary instance is initialized by this function alpha_bank determines the mode of the specdictionary (None for single, ndarray for bank)
-    alpha : float, default=0.0
-        Sparse coding regularization parameter for LARS-lasso
-    alpha_sig : float, default=0.0
-        Sparse coding regularization parameter for LARS-lasso in units of each objects 1-sigma correlation noise (=1/L2-norm of (spec/err))
+        Central alpha values associated with each dictionary in the bank, used for dictionary selection during fitting.
+        Determines the dictionary bank configuration when initializing a new SpecDictionary. Does not determine training regularization.
+    alpha : float or array-like of shape (nbank,), default=0.0
+        Sparse coding regularization parameter for LARS-lasso during training.
+        In bank mode, a scalar applies to all bank members, while an array specifies individual values.
+    alpha_sig : float or array-like of shape (nbank,), default=0.0
+        Sparse coding regularization parameter in units of each object's correlation uncertainty.
+        In bank mode, a scalar applies to all bank members, while an array specifies individual values.    
     positive : bool, default=True
         Whether to restrict LARS-lasso to positive coefficient solutions
     filters : tuple, default=None
@@ -704,6 +772,10 @@ def learn_dicts(
         observed spectral coverage of each source when the corresponding template coefficient is nonzero and the template is not fixed. 
         Existing counts are preserved across training runs.
         If False, existing counts are preserved without incrementing.
+    set_untrained_0 : bool, default=False
+        If True, after all training epochs, set rest-frame template wavelength elements with zero cumulative update counts to zero
+        and renormalize each nonzero, non-fixed template to unit L2 norm.
+        Fixed templates are left unchanged. Automatically enables return_update_counts.
     initialize_seed : int, default=42
         If D_rest and D_obs are being initialized with noise, the random seed for initialization
     inplace : bool, default=False
@@ -752,13 +824,16 @@ def learn_dicts(
     elif not inplace:
         specdictionary = _copy_for_training(specdictionary)
 
+    use_dict_bank = specdictionary._use_bank
+    lamb_rest = specdictionary.lamb_rest
+
+    # Validate training regularization independently of alpha_bank
+    alpha = _prepare_training_alpha(alpha, 'alpha', nbank=specdictionary.nbank)
+    alpha_sig = _prepare_training_alpha(alpha_sig, 'alpha_sig', nbank=specdictionary.nbank)
+
     # Training invalidates previously redshifted templates
     specdictionary.D_allz = None
     specdictionary._D_allz_convolved = False
-
-    use_dict_bank = specdictionary._use_bank
-    lamb_rest = specdictionary.lamb_rest
-    alpha_bank = specdictionary.alpha_bank
 
     # if specdictionary is not a bank, directly use learn_dict()
     if not use_dict_bank:
@@ -786,6 +861,7 @@ def learn_dicts(
             train_order_seed=train_order_seed,
             return_change_rates=return_change_rates,
             return_update_counts=return_update_counts,
+            set_untrained_0=set_untrained_0,
             return_specdictionary=True,
             inplace=True,
             verbose=verbose,
@@ -806,12 +882,13 @@ def learn_dicts(
         specdictionary.update_counts_rest = []
 
         for bi in range(nbank):
-            alpha_bi = alpha_bank[bi]
+            alpha_bi = alpha[bi]
+            alpha_sig_bi = alpha_sig[bi]
 
             if verbose:
                 Ndict_bi = specdictionary.Ndict[bi] if has_rest else 0
                 Ndict_obs_bi = specdictionary.Ndict_obs[bi] if has_obs else 0
-                print(f"Train specdictionary bank {bi+1}/{nbank} with alpha = {alpha_bi:.5f}, Ndict = {Ndict_bi}, Ndict_obs = {Ndict_obs_bi} ...")
+                print(f"Train specdictionary bank {bi+1}/{nbank} with alpha={alpha_bi:.4f}, alpha_sig={alpha_sig_bi:.2f}, Ndict={Ndict_bi}, Ndict_obs={Ndict_obs_bi} ...")
 
             if has_rest:
                 D_rest_bi = specdictionary.D_rest[bi]
@@ -847,6 +924,7 @@ def learn_dicts(
                 fix_dicts_rest=fix_dicts_rest,
                 fix_dicts_obs=fix_dicts_obs,
                 alpha=alpha_bi,
+                alpha_sig=alpha_sig_bi,
                 positive=positive,
                 conv=conv,
                 filters=filters,
@@ -859,6 +937,7 @@ def learn_dicts(
                 train_order_seed=train_order_seed,
                 return_change_rates=return_change_rates,
                 return_update_counts=return_update_counts,
+                set_untrained_0=set_untrained_0,
                 return_specdictionary=False,
                 verbose=verbose,
                 _t_current0=specdictionary.t_current[bi],
@@ -883,6 +962,10 @@ def learn_dicts(
 
         if all(c is None for c in specdictionary.update_counts_rest):
             specdictionary.update_counts_rest = None
+
+    # Record training regularization settings
+    specdictionary.alpha = alpha
+    specdictionary.alpha_sig = alpha_sig
 
     return specdictionary
 

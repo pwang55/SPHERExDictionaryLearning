@@ -43,7 +43,7 @@ class SpecDictionary:
         
         Spectral dictionary bank mode is determined by alpha_bank; if alpha_bank array is provided, initialized D_rest or D_obs will be list of arrays with shape 
         [ array(Ndict0, n_wavelengths), array(Ndict1, n_wavelengths), ... ]
-        alpha_bank defines the central regularization parameter for each dictionary in the bank. 
+        alpha_bank defines the central inverse ynorm for each dictionary in the bank. 
         In this case, Ndict or Ndict_obs need to be array too with the same length, for example: Ndict = np.array([Ndict0, Ndict1, ...])
         The length will be saved as self.nbank
 
@@ -79,9 +79,9 @@ class SpecDictionary:
         Ndict_obs : int or np.ndarray of shape (nbank, )
             Number of obs-frame dictionaries to initialize or keep. It has the same operating logic as above. Cannot be supplied together with D_obs or dictfile
         alpha_bank : array-like of shape (nbank,), default=None
-            Central alpha values associated with each dictionary in the bank.
+            Central inverse ynorm values associated with each dictionary in the bank.
             If None, initialize a single dictionary. If supplied, initialize a dictionary bank with one member for each alpha value.
-            This parameter determines the bank configuration and is used for dictionary selection during fitting and member-specific regularization during bank training.
+            This parameter determines the bank configuration and is used for dictionary selection during fitting.
             It does not specify the regularization strength used during fitting.
         D_rest : np.ndarray of shape (n_dicts, n_wavelengths) or list of np.ndarrays
             Input D_rest to add to the SpecDictionary instance. Ndict will be calculated from this. Cannot be supplied with Ndict
@@ -116,7 +116,13 @@ class SpecDictionary:
         Ndict_obs : int or ndarray
             Number of observed-frame templates in spec dictionary or dictionary bank
         alpha_bank : ndarray or None
-            the central alpha values associated with the spec dictionary bank, None for single mode
+            the central inverse ynorm values associated with the spec dictionary bank, None for single mode
+        alpha : float, ndarray or None
+            Regularization parameter used in the training. 
+            Scalar in single mode and array in bank mode. None indicates unknown or unavailable training information.
+        alpha_sig : float, ndarray or None
+            Correlation-noise regularization parameter used in the training. 
+            Follows the same convention as alpha.
         D_rest : ndarray or list
             Rest frame templates in the spec dictionary or list of dictionaries
         D_obs : ndarray or list
@@ -163,6 +169,8 @@ class SpecDictionary:
 
         # Initial metadata
         self.alpha_bank = alpha_bank
+        self.alpha = None
+        self.alpha_sig = None
         # self.nbank = None
         # self._use_bank = False
         self.t_current = 0
@@ -243,11 +251,11 @@ class SpecDictionary:
                 if 'alpha_bank' in keys:
                     self.alpha_bank = dicts['alpha_bank']
 
-                elif 'alpha' in keys:
-                    alpha_old = dicts['alpha']
+                if 'alpha' in keys:
+                    self.alpha = dicts['alpha']
 
-                    if np.ndim(alpha_old) != 0:
-                        self.alpha_bank = alpha_old
+                if 'alpha_sig' in keys:
+                    self.alpha_sig = dicts['alpha_sig']
 
                 if 'lamb_rest' in keys:
                     self.lamb_rest = dicts['lamb_rest']
@@ -292,11 +300,11 @@ class SpecDictionary:
                 if 'alpha_bank' in f:
                     self.alpha_bank = f['alpha_bank'][()]
 
-                elif 'alpha' in f:
-                    alpha_old = f['alpha'][()]
+                if 'alpha' in f:
+                    self.alpha = f['alpha'][()]
 
-                    if np.ndim(alpha_old) != 0:
-                        self.alpha_bank = alpha_old
+                if 'alpha_sig' in f:
+                    self.alpha_sig = f['alpha_sig'][()]
 
                 if 'lamb_rest' in f:
                     self.lamb_rest = f['lamb_rest'][()]
@@ -391,6 +399,26 @@ class SpecDictionary:
 
         # Determine bank configuration from loaded data
         self._configure_bank(alpha_bank=self.alpha_bank, D_rest=self.D_rest, D_obs=self.D_obs)
+
+        # Standardize training metadata
+        for name in ("alpha", "alpha_sig"):
+            value = getattr(self, name)
+
+            if value is None:
+                continue
+
+            value = np.asarray(value, dtype=float)
+
+            if self._use_bank:
+                if value.shape != (self.nbank,):
+                    raise ValueError(f"Training {name} must have shape ({self.nbank},)")
+            else:
+                if value.ndim != 0:
+                    raise ValueError(f"Training {name} must be a scalar in single mode")
+                
+                value = float(value)
+            setattr(self, name, value)
+
         self.A_rest, self.B_rest = _initialize_AB(self.D_rest, self.A_rest, self.B_rest)
         self.A_obs, self.B_obs = _initialize_AB(self.D_obs, self.A_obs, self.B_obs)
 
@@ -1232,6 +1260,18 @@ def combine_SpecDictionary(
         counts = [getattr(dict_i, "update_counts_rest", None) for dict_i in dict_list]
         specdictionary_out.update_counts_rest = (counts if any(c is not None for c in counts) else None)
 
+    # Combine training regularization metadata
+    for name in ("alpha", "alpha_sig"):
+
+        values = [getattr(dict_i, name, None) for dict_i in dict_list]
+
+        if all(v is None for v in values):
+            value = None
+        else:
+            value = np.array([np.nan if v is None else v for v in values], dtype=float,)
+
+        setattr(specdictionary_out, name, value)
+
     return specdictionary_out
 
 
@@ -1315,6 +1355,8 @@ def save_dicts(
         # Save metadata
         for key in (
             "alpha_bank",
+            "alpha",
+            "alpha_sig",
             "lamb_rest",
             "lamb_obs",
             "lamb_obs_size",
@@ -1412,9 +1454,9 @@ def process_Dicts(
     if alpha_bank is not None:
 
         ynorm = np.linalg.norm(spec_obs / err_obs)
-        alpha_now = 1 / ynorm if ynorm != 0 else 0.2
+        alpha_select = 1 / ynorm if ynorm != 0 else 0.2
 
-        idx_bank = np.argmin(np.abs(alpha_bank - alpha_now))
+        idx_bank = np.argmin(np.abs(alpha_bank - alpha_select))
 
         if D_rest is not None:
             D_rest = D_rest[idx_bank]

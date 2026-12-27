@@ -66,8 +66,9 @@ def larslasso_zgrid(
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
     alpha_bank : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        Central inverse ynorm values associated with each bank member. 
+        Used exclusively to select a dictionary based on the source's inverse signal norm, 1/np.linalg.norm(spec_obs/err_obs).
+        Does not determine the regularization parameter used during fitting.
     zgrid : np.ndarray of shape (n_z, )
         Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
     zspec : float, default=None
@@ -356,8 +357,9 @@ def marginalize_zgrid(
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
     alpha_bank : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        Central inverse ynorm values associated with each bank member. 
+        Used exclusively to select a dictionary based on the source's inverse signal norm, 1/np.linalg.norm(spec_obs/err_obs).
+        Does not determine the regularization parameter used during fitting.
     zgrid : np.ndarray of shape (n_z, )
         Redshift grid to evaluate pdf, if not provided, a zgrid 0~3 with 0.002(1+z) increment will be generated
     zspec : float, default=None
@@ -481,8 +483,8 @@ def marginalize_zgrid(
     # calculate the actual alpha value used in evaluation
     y = spec_obs/err_obs
     ynorm = np.linalg.norm(y)
-    # alpha_now = alpha + 1/ynorm * alpha_sig
-    alpha_now = np.max((alpha, 1/ynorm*alpha_sig))
+    # alpha_eff = alpha + 1/ynorm * alpha_sig
+    alpha_eff = np.max((alpha, 1/ynorm*alpha_sig))
     log_pdfs = np.zeros(zgrid.shape[0])
 
     for i in range(zgrid.shape[0]):
@@ -493,7 +495,7 @@ def marginalize_zgrid(
             log_pdfs[i] = logpdf_Xy(
                 X, 
                 y, 
-                alpha=alpha_now, 
+                alpha=alpha_eff, 
                 ynorm=ynorm, 
                 tol=cdf_tol, 
                 e=e, 
@@ -627,8 +629,9 @@ def fit_z(
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
     alpha_bank : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        Central inverse ynorm values associated with each bank member. 
+        Used exclusively to select a dictionary based on the source's inverse signal norm, 1/np.linalg.norm(spec_obs/err_obs).
+        Does not determine the regularization parameter used during fitting.
     path : bool, default=True
         Whether to return full path of LARS-lasso activation correlation
     alpha : float, default=0.0
@@ -991,8 +994,9 @@ def fit_cat_worker(
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
     alpha_bank : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        Central inverse ynorm values associated with each bank member. 
+        Used exclusively to select a dictionary based on the source's inverse signal norm, 1/np.linalg.norm(spec_obs/err_obs).
+        Does not determine the regularization parameter used during fitting.
     alpha : float, default=0.0
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0
@@ -1105,9 +1109,9 @@ def fit_cat_worker(
             print(f"\rSegment Redshift Estimation:\t\t{i+1}/{Ngal} sources", end="")
         spec_obs_i = np.ascontiguousarray(spec_obs[i])
         err_obs_i = np.ascontiguousarray(err_obs[i])
-        alpha_i = 1/np.linalg.norm(spec_obs_i/err_obs_i)
+        inv_ynorm_i = 1/np.linalg.norm(spec_obs_i/err_obs_i)
 
-        if marginalization and (alpha_i >= marginalization_min_alpha) and (alpha_i < marginalization_max_alpha):
+        if marginalization and (inv_ynorm_i >= marginalization_min_alpha) and (inv_ynorm_i < marginalization_max_alpha):
             fit_func = marginalize_zgrid
             fit_kws = marginalize_zgrid_kws
         else:
@@ -1222,8 +1226,9 @@ def fit_cat_Process(
     use_D_obs : bool default=True
         Whether to use D_obs or not. If False, even if D_obs is provided or in specdictionary, it will not be used
     alpha_bank : np.ndarray of shape (nbank, )
-        If using specdictionary bank, the central alpha value associated with each set of dicitonary.
-        When input specdictionary or D_rest/D_obs are not banks, this will not get used
+        Central inverse ynorm values associated with each bank member. 
+        Used exclusively to select a dictionary based on the source's inverse signal norm, 1/np.linalg.norm(spec_obs/err_obs).
+        Does not determine the regularization parameter used during fitting.
     alpha : float, default=0.0
         The regularization parameter used in LARS-lasso
     alpha_sig : float, default=0.0

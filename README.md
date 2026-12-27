@@ -123,7 +123,7 @@ cat = data.Catalog('path/to/catalog.npz')
 learn_sd = learning.learn_dicts(
     cat=cat,
     specdictionary=sd,
-    alpha=0.003,    # this is not needed if sd is dictionary bank
+    alpha=0.003,
     Nepoch=50
 )
 ```
